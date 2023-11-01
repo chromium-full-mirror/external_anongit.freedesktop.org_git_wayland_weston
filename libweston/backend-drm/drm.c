@@ -2298,6 +2298,16 @@ drm_output_set_content_type(struct weston_output *base,
 }
 
 static int
+drm_output_set_surface_compression(struct weston_output *base,
+				   enum weston_fixed_compression_rate rate)
+{
+	struct drm_output *output = to_drm_output(base);
+
+	output->surface_compression_rate = rate;
+	return 0;
+}
+
+static int
 drm_output_init_legacy_gamma_size(struct drm_output *output)
 {
 	struct drm_device *device = output->device;
@@ -3023,6 +3033,28 @@ drm_output_enable(struct weston_output *base)
 	int ret;
 
 	assert(output);
+
+#ifdef BUILD_DRM_GBM
+	switch (output->surface_compression_rate) {
+	case WESTON_COMPRESSION_NONE:
+		break;
+#define CASE(x) case WESTON_COMPRESSION_##x: output->gbm_bo_flags |= GBM_BO_COMPRESSION_##x; break;
+	CASE(DEFAULT);
+	CASE(1BPC);
+	CASE(2BPC);
+	CASE(3BPC);
+	CASE(4BPC);
+	CASE(5BPC);
+	CASE(6BPC);
+	CASE(7BPC);
+	CASE(8BPC);
+	CASE(9BPC);
+	CASE(10BPC);
+	CASE(11BPC);
+	CASE(12BPC);
+#undef CASE
+	}
+#endif
 
 	/* TODO: drop this hack when we rework the output configuration API. For
 	 * now we need this because the frontend may call
@@ -4861,6 +4893,7 @@ static const struct weston_drm_output_api api = {
 	drm_output_set_seat,
 	drm_output_set_max_bpc,
 	drm_output_set_content_type,
+	drm_output_set_surface_compression,
 };
 
 static struct drm_backend *
