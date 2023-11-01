@@ -1305,6 +1305,11 @@ pixman_renderer_init(struct weston_compositor *ec)
 		return NULL;
 	}
 
+	if (ec->texture_compression > WESTON_COMPRESSION_DEFAULT) {
+		weston_log("pixman: Fixed-rate compression not supported\n");
+		return NULL;
+	}
+
 	renderer = xzalloc(sizeof *renderer);
 
 	renderer->repaint_debug = 0;

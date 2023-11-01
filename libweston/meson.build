@@ -28,6 +28,7 @@ srcs_libweston = [
 	'commit-timing.c',
 	'data-device.c',
 	'drm-formats.c',
+	'enums.c',
 	'fifo.c',
 	'id-number-allocator.c',
 	'input.c',

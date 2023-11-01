@@ -152,6 +152,11 @@ noop_renderer_init(struct weston_compositor *ec)
 {
 	struct noop_renderer *renderer;
 
+	if (ec->texture_compression > WESTON_COMPRESSION_DEFAULT) {
+		weston_log("no-op: Fixed-rate compression not supported\n");
+		return NULL;
+	}
+
 	renderer = xzalloc(sizeof *renderer);
 
 	renderer->base.repaint_output = noop_renderer_repaint_output;
