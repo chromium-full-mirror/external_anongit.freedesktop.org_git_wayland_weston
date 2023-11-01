@@ -3034,6 +3034,10 @@ weston_timeline_refresh_subscription_objects(struct weston_compositor *wc,
 const char *
 weston_fixed_compression_rate_to_str(enum weston_fixed_compression_rate rate);
 
+bool
+weston_fixed_compression_rate_from_str(const char *str,
+				       enum weston_fixed_compression_rate *rate);
+
 /** Describes who is trying to capture and which output */
 struct weston_output_capture_client {
 	struct wl_client *client;
