@@ -518,6 +518,7 @@ struct gl_renderer {
 	PFNGLDELETEQUERIESEXTPROC delete_queries;
 	PFNGLBEGINQUERYEXTPROC begin_query;
 	PFNGLENDQUERYEXTPROC end_query;
+	PFNGLQUERYCOUNTEREXTPROC query_counter;
 #if !defined(NDEBUG)
 	PFNGLGETQUERYOBJECTIVEXTPROC get_query_object_iv;
 #endif

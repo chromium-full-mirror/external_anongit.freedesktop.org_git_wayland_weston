@@ -5598,6 +5598,7 @@ gl_renderer_setup(struct weston_compositor *ec)
 		GET_PROC_ADDRESS(gr->delete_queries, "glDeleteQueriesEXT");
 		GET_PROC_ADDRESS(gr->begin_query, "glBeginQueryEXT");
 		GET_PROC_ADDRESS(gr->end_query, "glEndQueryEXT");
+		GET_PROC_ADDRESS(gr->query_counter, "glQueryCounterEXT");
 #if !defined(NDEBUG)
 		GET_PROC_ADDRESS(gr->get_query_object_iv,
 				 "glGetQueryObjectivEXT");
