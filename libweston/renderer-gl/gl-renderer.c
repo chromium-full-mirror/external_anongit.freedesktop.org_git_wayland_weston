@@ -626,6 +626,7 @@ timeline_render_point_destroy(struct timeline_render_point *trp)
 static int
 timeline_render_point_handler(int fd, uint32_t mask, void *data)
 {
+	WESTON_TRACE_FUNC();
 	struct timeline_render_point *trp = data;
 	struct timespec end;
 
