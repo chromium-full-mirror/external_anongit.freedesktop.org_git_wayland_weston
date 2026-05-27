@@ -179,9 +179,6 @@ struct gl_output_state {
 	GLint64 render_query_start_gpu_time;
 	struct timespec render_query_start;
 
-	/* struct timeline_render_point::link */
-	struct wl_list timeline_render_point_list;
-
 	bool needs_shadow;
 	struct gl_texture_parameters shadow_param;
 	GLuint shadow_tex;
@@ -327,14 +324,6 @@ struct gl_surface_state {
 
 	struct wl_listener surface_destroy_listener;
 	struct wl_listener renderer_destroy_listener;
-};
-
-struct timeline_render_point {
-	struct wl_list link; /* gl_output_state::timeline_render_point_list */
-
-	int fd;
-	struct weston_output *output;
-	struct wl_event_source *event_source;
 };
 
 /* Keep in sync with gl-renderer-internal.h. */
@@ -670,7 +659,11 @@ timeline_get_base(struct gl_renderer *gr, struct weston_output *output)
 {
 	WESTON_TRACE_FUNC();
 	struct gl_output_state *go = get_output_state(output);
-	weston_assert_false(gr->compositor, go->render_query_active);
+
+	if (go->render_query_active) {
+		timeline_render_point_emit(output);
+		go->render_query_active = false;
+	}
 
 	if (!gl_features_has(gr, FEATURE_GPU_TIMELINE) ||
 	    !(weston_timeline_profiling(gr->compositor->timeline) ||
@@ -702,36 +695,6 @@ timeline_end_render_query(struct gl_renderer *gr, struct gl_output_state *go)
 	gr->query_counter(go->render_query[2], GL_TIMESTAMP_EXT);
 }
 
-static void
-timeline_render_point_destroy(struct timeline_render_point *trp)
-{
-	wl_list_remove(&trp->link);
-	wl_event_source_remove(trp->event_source);
-	close(trp->fd);
-	free(trp);
-}
-
-static int
-timeline_render_point_handler(int fd, uint32_t mask, void *data)
-{
-	WESTON_TRACE_FUNC();
-	struct timeline_render_point *trp = data;
-	struct weston_output *output = trp->output;
-	struct timespec dummy;
-
-	if ((mask & WL_EVENT_READABLE) &&
-	    (weston_linux_sync_file_read_timestamp(trp->fd, &dummy) == 0)) {
-		struct gl_output_state *go = get_output_state(output);
-
-		timeline_render_point_emit(trp->output);
-		go->render_query_active = false;
-	}
-
-	timeline_render_point_destroy(trp);
-
-	return 0;
-}
-
 static EGLSyncKHR
 create_render_sync(struct gl_renderer *gr)
 {
@@ -743,47 +706,6 @@ create_render_sync(struct gl_renderer *gr)
 
 	return gr->create_sync(gr->egl_display, EGL_SYNC_NATIVE_FENCE_ANDROID,
 			       attribs);
-}
-
-static void
-timeline_submit_render_sync(struct gl_renderer *gr,
-			    struct weston_output *output,
-			    EGLSyncKHR sync)
-{
-	struct gl_output_state *go;
-	struct wl_event_loop *loop;
-	int fd;
-	struct timeline_render_point *trp;
-
-	go = get_output_state(output);
-	if (!go->render_query_active)
-		return;
-
-	if (sync == EGL_NO_SYNC_KHR)  {
-		go->render_query_active = false;
-		return;
-	}
-
-	loop = wl_display_get_event_loop(gr->compositor->wl_display);
-
-	fd = gr->dup_native_fence_fd(gr->egl_display, sync);
-	if (fd == EGL_NO_NATIVE_FENCE_FD_ANDROID)
-		return;
-
-	trp = zalloc(sizeof *trp);
-	if (trp == NULL) {
-		close(fd);
-		return;
-	}
-
-	trp->fd = fd;
-	trp->output = output;
-	trp->event_source = wl_event_loop_add_fd(loop, fd,
-						 WL_EVENT_READABLE,
-						 timeline_render_point_handler,
-						 trp);
-
-	wl_list_insert(&go->timeline_render_point_list, &trp->link);
 }
 
 static void
@@ -3432,11 +3354,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 		glFlush();
 	}
 
-	/* We have to submit the render sync objects after swap buffers, since
-	 * the objects get assigned a valid sync file fd only after a gl flush.
-	 */
-	timeline_submit_render_sync(gr, output, go->render_sync);
-
 	update_buffer_release_fences(compositor, output);
 
 	if (rb->type == RENDERBUFFER_BUFFER && rb->buffer.data) {
@@ -4967,8 +4884,6 @@ gl_renderer_output_create(struct weston_output *output,
 	if (gl_features_has(gr, FEATURE_GPU_TIMELINE))
 		gr->gen_queries(3, go->render_query);
 
-	wl_list_init(&go->timeline_render_point_list);
-
 	go->render_sync = EGL_NO_SYNC_KHR;
 
 	wl_list_init(&go->renderbuffer_list);
@@ -5117,7 +5032,6 @@ gl_renderer_output_destroy(struct weston_output *output)
 {
 	struct gl_renderer *gr = get_renderer(output->compositor);
 	struct gl_output_state *go = get_output_state(output);
-	struct timeline_render_point *trp, *tmp;
 	int side;
 
 	assert(go);
@@ -5136,15 +5050,8 @@ gl_renderer_output_destroy(struct weston_output *output)
 
 	weston_platform_destroy_egl_surface(gr->egl_display, go->egl_surface);
 
-	if (!wl_list_empty(&go->timeline_render_point_list))
-		weston_log("warning: discarding pending timeline render"
-			   "objects at output destruction");
-
 	if (gl_features_has(gr, FEATURE_GPU_TIMELINE))
 		gr->delete_queries(3, go->render_query);
-
-	wl_list_for_each_safe(trp, tmp, &go->timeline_render_point_list, link)
-		timeline_render_point_destroy(trp);
 
 	if (go->render_sync != EGL_NO_SYNC_KHR)
 		gr->destroy_sync(gr->egl_display, go->render_sync);
@@ -5733,8 +5640,7 @@ gl_renderer_setup(struct weston_compositor *ec)
 	}
 
 	/* GPU timeline feature. */
-	if (egl_display_has(gr, EXTENSION_ANDROID_NATIVE_FENCE_SYNC) &&
-	    gl_extensions_has(gr, EXTENSION_EXT_DISJOINT_TIMER_QUERY))
+	if (gl_extensions_has(gr, EXTENSION_EXT_DISJOINT_TIMER_QUERY))
 		gr->features |= FEATURE_GPU_TIMELINE;
 
 	/* Texture immutability feature. */
