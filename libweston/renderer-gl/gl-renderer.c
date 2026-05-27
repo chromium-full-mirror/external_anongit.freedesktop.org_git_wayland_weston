@@ -174,7 +174,10 @@ struct gl_output_state {
 	struct weston_matrix output_matrix;
 
 	EGLSyncKHR render_sync;
-	GLuint render_query;
+	GLuint render_query[3];
+	bool render_query_active;
+	GLint64 render_query_start_gpu_time;
+	struct timespec render_query_start;
 
 	/* struct timeline_render_point::link */
 	struct wl_list timeline_render_point_list;
@@ -330,7 +333,6 @@ struct timeline_render_point {
 	struct wl_list link; /* gl_output_state::timeline_render_point_list */
 
 	int fd;
-	GLuint query;
 	struct weston_output *output;
 	struct wl_event_source *event_source;
 };
@@ -596,22 +598,49 @@ static const struct yuv_format_descriptor yuv_formats[] = {
 	}
 };
 
+/* If we're tracing, we need a reference time point to match up the gpu times
+ * provided by disjoint timer query with the clock we use for timeline
+ * profiling - CLOCK_MONOTONIC.
+ *
+ * Having tracing on at this moment will enable all queries for this render
+ * pass, so we don't end up in a weirdly inconsistent state if tracing is
+ * disabled/enabled mid render.
+ */
 static void
-timeline_begin_render_query(struct gl_renderer *gr, GLuint query)
+timeline_get_base(struct gl_renderer *gr, struct weston_output *output)
 {
-	if (gl_features_has(gr, FEATURE_GPU_TIMELINE) &&
-	    (weston_timeline_profiling(gr->compositor->timeline) ||
-	     weston_log_scope_is_enabled(gr->paint_node_scope)))
-		gr->begin_query(GL_TIME_ELAPSED_EXT, query);
+	WESTON_TRACE_FUNC();
+	struct gl_output_state *go = get_output_state(output);
+	weston_assert_false(gr->compositor, go->render_query_active);
+
+	if (!gl_features_has(gr, FEATURE_GPU_TIMELINE) ||
+	    !(weston_timeline_profiling(gr->compositor->timeline) ||
+	      weston_log_scope_is_enabled(gr->paint_node_scope)))
+		return;
+
+	go->render_query_active = true;
+	glGetInteger64v(GL_TIMESTAMP_EXT, &go->render_query_start_gpu_time);
+	clock_gettime(CLOCK_MONOTONIC, &go->render_query_start);
 }
 
 static void
-timeline_end_render_query(struct gl_renderer *gr)
+timeline_begin_render_query(struct gl_renderer *gr, struct gl_output_state *go)
 {
-	if (gl_features_has(gr, FEATURE_GPU_TIMELINE) &&
-	    (weston_timeline_profiling(gr->compositor->timeline) ||
-	     weston_log_scope_is_enabled(gr->paint_node_scope)))
-		gr->end_query(GL_TIME_ELAPSED_EXT);
+	if (!go->render_query_active)
+		return;
+
+	gr->query_counter(go->render_query[0], GL_TIMESTAMP_EXT);
+	gr->begin_query(GL_TIME_ELAPSED_EXT, go->render_query[1]);
+}
+
+static void
+timeline_end_render_query(struct gl_renderer *gr, struct gl_output_state *go)
+{
+	if (!go->render_query_active)
+		return;
+
+	gr->end_query(GL_TIME_ELAPSED_EXT);
+	gr->query_counter(go->render_query[2], GL_TIMESTAMP_EXT);
 }
 
 static void
@@ -628,28 +657,50 @@ timeline_render_point_handler(int fd, uint32_t mask, void *data)
 {
 	WESTON_TRACE_FUNC();
 	struct timeline_render_point *trp = data;
-	struct timespec end;
+	struct timespec dummy;
 
 	if ((mask & WL_EVENT_READABLE) &&
-	    (weston_linux_sync_file_read_timestamp(trp->fd, &end) == 0)) {
+	    (weston_linux_sync_file_read_timestamp(trp->fd, &dummy) == 0)) {
 		struct gl_renderer *gr = get_renderer(trp->output->compositor);
-		struct timespec begin;
-		GLuint64 elapsed;
+		struct gl_output_state *go = get_output_state(trp->output);
+		struct timespec base = go->render_query_start;
+		struct timespec begin, end;
+		GLuint64 base_to_end;
+		GLuint64 qelapsed, qbegin, qend, calc_elapsed, max_elapsed;
 #if !defined(NDEBUG)
 		GLint result_available;
 
-		/* The elapsed time result must now be available since the
+		/* The time results must now be available since the
 		 * begin/end queries are meant to be queued prior to fence sync
 		 * creation. */
-		gr->get_query_object_iv(trp->query,
-					GL_QUERY_RESULT_AVAILABLE_EXT,
-					&result_available);
-		assert(result_available == GL_TRUE);
+		for (int i = 0; i < 3; i++) {
+			gr->get_query_object_iv(go->render_query[i],
+						GL_QUERY_RESULT_AVAILABLE_EXT,
+						&result_available);
+			assert(result_available == GL_TRUE);
+		}
 #endif
 
-		gr->get_query_object_ui64v(trp->query, GL_QUERY_RESULT_EXT,
-					   &elapsed);
-		timespec_add_nsec(&begin, &end, -elapsed);
+		/* What's going on here? Some drivers give weird results when we
+		 * query two timepoints, but give reasonable numbers if we query
+		 * a timepoint, a duration, and then another timepoint.
+		 *
+		 * For now, query all three, use the reported end as the anchor in
+		 * the timeline, and the bigger of queried elapsed time and
+		 * calculated elapsed time for "active"
+		 */
+		gr->get_query_object_ui64v(go->render_query[0], GL_QUERY_RESULT_EXT,
+					   &qbegin);
+		gr->get_query_object_ui64v(go->render_query[1], GL_QUERY_RESULT_EXT,
+					   &qelapsed);
+		gr->get_query_object_ui64v(go->render_query[2], GL_QUERY_RESULT_EXT,
+					   &qend);
+		base_to_end = qend - go->render_query_start_gpu_time;
+		calc_elapsed = qend - qbegin;
+		max_elapsed = MAX(qelapsed, calc_elapsed);
+
+		timespec_add_nsec(&end, &base, base_to_end);
+		timespec_add_nsec(&begin, &end, -max_elapsed);
 
 		TL_POINT(trp->output->compositor, TLP_RENDERER_GPU_BEGIN,
 			 TLP_GPU(&begin), TLP_OUTPUT(trp->output), TLP_END);
@@ -661,7 +712,9 @@ timeline_render_point_handler(int fd, uint32_t mask, void *data)
 			       " - end: %" PRId64 ".%09ld - active: %.2f us\n",
 			       (int64_t) begin.tv_sec, begin.tv_nsec,
 			       (int64_t) end.tv_sec, end.tv_nsec,
-			       (float) (elapsed / 1000.0f));
+			       (float) (qelapsed / 1000.0f));
+
+		go->render_query_active = false;
 	}
 
 	timeline_render_point_destroy(trp);
@@ -685,21 +738,22 @@ create_render_sync(struct gl_renderer *gr)
 static void
 timeline_submit_render_sync(struct gl_renderer *gr,
 			    struct weston_output *output,
-			    EGLSyncKHR sync,
-			    GLuint query)
+			    EGLSyncKHR sync)
 {
 	struct gl_output_state *go;
 	struct wl_event_loop *loop;
 	int fd;
 	struct timeline_render_point *trp;
 
-	if (!gl_features_has(gr, FEATURE_GPU_TIMELINE) ||
-	    (!weston_timeline_profiling(gr->compositor->timeline) &&
-	     !weston_log_scope_is_enabled(gr->paint_node_scope)) ||
-	    sync == EGL_NO_SYNC_KHR)
+	go = get_output_state(output);
+	if (!go->render_query_active)
 		return;
 
-	go = get_output_state(output);
+	if (sync == EGL_NO_SYNC_KHR)  {
+		go->render_query_active = false;
+		return;
+	}
+
 	loop = wl_display_get_event_loop(gr->compositor->wl_display);
 
 	fd = gr->dup_native_fence_fd(gr->egl_display, sync);
@@ -713,7 +767,6 @@ timeline_submit_render_sync(struct gl_renderer *gr,
 	}
 
 	trp->fd = fd;
-	trp->query = query;
 	trp->output = output;
 	trp->event_source = wl_event_loop_add_fd(loop, fd,
 						 WL_EVENT_READABLE,
@@ -3223,6 +3276,8 @@ gl_renderer_repaint_output(struct weston_output *output,
 	if (use_output(output) < 0)
 		return;
 
+	timeline_get_base(gr, output);
+
 	rb = gl_renderer_update_renderbuffers(output, output_damage,
 					      renderbuffer);
 
@@ -3246,8 +3301,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 				(int64_t) now.tv_sec, now.tv_nsec);
 	}
 
-
-	timeline_begin_render_query(gr, go->render_query);
+	timeline_begin_render_query(gr, go);
 
 	/* Calculate the global GL matrix */
 	go->output_matrix = output->matrix;
@@ -3331,7 +3385,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 				     WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER);
 	wl_signal_emit(&output->frame_signal, output_damage);
 
-	timeline_end_render_query(gr);
+	timeline_end_render_query(gr, go);
 
 	if (go->render_sync != EGL_NO_SYNC_KHR)
 		gr->destroy_sync(gr->egl_display, go->render_sync);
@@ -3371,8 +3425,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 	/* We have to submit the render sync objects after swap buffers, since
 	 * the objects get assigned a valid sync file fd only after a gl flush.
 	 */
-	timeline_submit_render_sync(gr, output, go->render_sync,
-				    go->render_query);
+	timeline_submit_render_sync(gr, output, go->render_sync);
 
 	update_buffer_release_fences(compositor, output);
 
@@ -4902,7 +4955,7 @@ gl_renderer_output_create(struct weston_output *output,
 	}
 
 	if (gl_features_has(gr, FEATURE_GPU_TIMELINE))
-		gr->gen_queries(1, &go->render_query);
+		gr->gen_queries(3, go->render_query);
 
 	wl_list_init(&go->timeline_render_point_list);
 
@@ -5078,7 +5131,7 @@ gl_renderer_output_destroy(struct weston_output *output)
 			   "objects at output destruction");
 
 	if (gl_features_has(gr, FEATURE_GPU_TIMELINE))
-		gr->delete_queries(1, &go->render_query);
+		gr->delete_queries(3, go->render_query);
 
 	wl_list_for_each_safe(trp, tmp, &go->timeline_render_point_list, link)
 		timeline_render_point_destroy(trp);
