@@ -598,6 +598,65 @@ static const struct yuv_format_descriptor yuv_formats[] = {
 	}
 };
 
+static void
+timeline_render_point_emit(struct weston_output *output)
+{
+	WESTON_TRACE_FUNC();
+	struct weston_compositor *compositor = output->compositor;
+	struct gl_renderer *gr = get_renderer(compositor);
+	struct gl_output_state *go = get_output_state(output);
+	struct timespec base = go->render_query_start;
+	struct timespec begin, end;
+	GLuint64 base_to_end;
+	GLuint64 qelapsed, qbegin, qend, calc_elapsed, max_elapsed;
+#if !defined(NDEBUG)
+	GLint result_available;
+
+	/* The time results must now be available since the
+	 * begin/end queries are meant to be queued prior to fence sync
+	 * creation. */
+	for (int i = 0; i < 3; i++) {
+		gr->get_query_object_iv(go->render_query[i],
+					GL_QUERY_RESULT_AVAILABLE_EXT,
+					&result_available);
+		assert(result_available == GL_TRUE);
+	}
+#endif
+
+	/* What's going on here? Some drivers give weird results when we
+	 * query two timepoints, but give reasonable numbers if we query
+	 * a timepoint, a duration, and then another timepoint.
+	 *
+	 * For now, query all three, use the reported end as the anchor in
+	 * the timeline, and the bigger of queried elapsed time and
+	 * calculated elapsed time for "active"
+	 */
+	gr->get_query_object_ui64v(go->render_query[0], GL_QUERY_RESULT_EXT,
+				   &qbegin);
+	gr->get_query_object_ui64v(go->render_query[1], GL_QUERY_RESULT_EXT,
+				   &qelapsed);
+	gr->get_query_object_ui64v(go->render_query[2], GL_QUERY_RESULT_EXT,
+				   &qend);
+	base_to_end = qend - go->render_query_start_gpu_time;
+	calc_elapsed = qend - qbegin;
+	max_elapsed = MAX(qelapsed, calc_elapsed);
+
+	timespec_add_nsec(&end, &base, base_to_end);
+	timespec_add_nsec(&begin, &end, -max_elapsed);
+
+	TL_POINT(compositor, TLP_RENDERER_GPU_BEGIN,
+		 TLP_GPU(&begin), TLP_OUTPUT(output), TLP_END);
+	TL_POINT(compositor, TLP_RENDERER_GPU_END,
+		 TLP_GPU(&end), TLP_OUTPUT(output), TLP_END);
+
+       weston_log_scope_printf(gr->paint_node_scope,
+		       "\tGPU activity:\n\t\tbegin: %" PRId64 ".%09ld"
+		       " - end: %" PRId64 ".%09ld - active: %.2f us\n",
+		       (int64_t) begin.tv_sec, begin.tv_nsec,
+		       (int64_t) end.tv_sec, end.tv_nsec,
+		       (float) (qelapsed / 1000.0f));
+}
+
 /* If we're tracing, we need a reference time point to match up the gpu times
  * provided by disjoint timer query with the clock we use for timeline
  * profiling - CLOCK_MONOTONIC.
@@ -658,64 +717,13 @@ timeline_render_point_handler(int fd, uint32_t mask, void *data)
 	WESTON_TRACE_FUNC();
 	struct timeline_render_point *trp = data;
 	struct weston_output *output = trp->output;
-	struct weston_compositor *compositor = trp->output->compositor;
 	struct timespec dummy;
 
 	if ((mask & WL_EVENT_READABLE) &&
 	    (weston_linux_sync_file_read_timestamp(trp->fd, &dummy) == 0)) {
-		struct gl_renderer *gr = get_renderer(compositor);
 		struct gl_output_state *go = get_output_state(output);
-		struct timespec base = go->render_query_start;
-		struct timespec begin, end;
-		GLuint64 base_to_end;
-		GLuint64 qelapsed, qbegin, qend, calc_elapsed, max_elapsed;
-#if !defined(NDEBUG)
-		GLint result_available;
 
-		/* The time results must now be available since the
-		 * begin/end queries are meant to be queued prior to fence sync
-		 * creation. */
-		for (int i = 0; i < 3; i++) {
-			gr->get_query_object_iv(go->render_query[i],
-						GL_QUERY_RESULT_AVAILABLE_EXT,
-						&result_available);
-			assert(result_available == GL_TRUE);
-		}
-#endif
-
-		/* What's going on here? Some drivers give weird results when we
-		 * query two timepoints, but give reasonable numbers if we query
-		 * a timepoint, a duration, and then another timepoint.
-		 *
-		 * For now, query all three, use the reported end as the anchor in
-		 * the timeline, and the bigger of queried elapsed time and
-		 * calculated elapsed time for "active"
-		 */
-		gr->get_query_object_ui64v(go->render_query[0], GL_QUERY_RESULT_EXT,
-					   &qbegin);
-		gr->get_query_object_ui64v(go->render_query[1], GL_QUERY_RESULT_EXT,
-					   &qelapsed);
-		gr->get_query_object_ui64v(go->render_query[2], GL_QUERY_RESULT_EXT,
-					   &qend);
-		base_to_end = qend - go->render_query_start_gpu_time;
-		calc_elapsed = qend - qbegin;
-		max_elapsed = MAX(qelapsed, calc_elapsed);
-
-		timespec_add_nsec(&end, &base, base_to_end);
-		timespec_add_nsec(&begin, &end, -max_elapsed);
-
-		TL_POINT(compositor, TLP_RENDERER_GPU_BEGIN,
-			 TLP_GPU(&begin), TLP_OUTPUT(output), TLP_END);
-		TL_POINT(compositor, TLP_RENDERER_GPU_END,
-			 TLP_GPU(&end), TLP_OUTPUT(output), TLP_END);
-
-	       weston_log_scope_printf(gr->paint_node_scope,
-			       "\tGPU activity:\n\t\tbegin: %" PRId64 ".%09ld"
-			       " - end: %" PRId64 ".%09ld - active: %.2f us\n",
-			       (int64_t) begin.tv_sec, begin.tv_nsec,
-			       (int64_t) end.tv_sec, end.tv_nsec,
-			       (float) (qelapsed / 1000.0f));
-
+		timeline_render_point_emit(trp->output);
 		go->render_query_active = false;
 	}
 
