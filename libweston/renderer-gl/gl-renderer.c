@@ -657,12 +657,14 @@ timeline_render_point_handler(int fd, uint32_t mask, void *data)
 {
 	WESTON_TRACE_FUNC();
 	struct timeline_render_point *trp = data;
+	struct weston_output *output = trp->output;
+	struct weston_compositor *compositor = trp->output->compositor;
 	struct timespec dummy;
 
 	if ((mask & WL_EVENT_READABLE) &&
 	    (weston_linux_sync_file_read_timestamp(trp->fd, &dummy) == 0)) {
-		struct gl_renderer *gr = get_renderer(trp->output->compositor);
-		struct gl_output_state *go = get_output_state(trp->output);
+		struct gl_renderer *gr = get_renderer(compositor);
+		struct gl_output_state *go = get_output_state(output);
 		struct timespec base = go->render_query_start;
 		struct timespec begin, end;
 		GLuint64 base_to_end;
@@ -702,10 +704,10 @@ timeline_render_point_handler(int fd, uint32_t mask, void *data)
 		timespec_add_nsec(&end, &base, base_to_end);
 		timespec_add_nsec(&begin, &end, -max_elapsed);
 
-		TL_POINT(trp->output->compositor, TLP_RENDERER_GPU_BEGIN,
-			 TLP_GPU(&begin), TLP_OUTPUT(trp->output), TLP_END);
-		TL_POINT(trp->output->compositor, TLP_RENDERER_GPU_END,
-			 TLP_GPU(&end), TLP_OUTPUT(trp->output), TLP_END);
+		TL_POINT(compositor, TLP_RENDERER_GPU_BEGIN,
+			 TLP_GPU(&begin), TLP_OUTPUT(output), TLP_END);
+		TL_POINT(compositor, TLP_RENDERER_GPU_END,
+			 TLP_GPU(&end), TLP_OUTPUT(output), TLP_END);
 
 	       weston_log_scope_printf(gr->paint_node_scope,
 			       "\tGPU activity:\n\t\tbegin: %" PRId64 ".%09ld"
