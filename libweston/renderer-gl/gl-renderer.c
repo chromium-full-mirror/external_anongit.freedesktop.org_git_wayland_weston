@@ -598,6 +598,7 @@ timeline_render_point_emit(struct weston_output *output)
 	struct timespec begin, end;
 	GLuint64 base_to_end;
 	GLuint64 qelapsed, qbegin, qend, calc_elapsed, max_elapsed;
+	GLint disjoint = 0;
 #if !defined(NDEBUG)
 	GLint result_available;
 
@@ -611,6 +612,10 @@ timeline_render_point_emit(struct weston_output *output)
 		assert(result_available == GL_TRUE);
 	}
 #endif
+
+	glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+	if (disjoint)
+		return;
 
 	/* What's going on here? Some drivers give weird results when we
 	 * query two timepoints, but give reasonable numbers if we query
