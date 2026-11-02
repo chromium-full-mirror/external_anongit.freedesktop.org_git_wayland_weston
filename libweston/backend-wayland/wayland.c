@@ -39,7 +39,7 @@
 #include <linux/input.h>
 
 #include <wayland-client.h>
-#include <wayland-cursor.h>
+#include <libdecor.h>
 
 #ifdef ENABLE_EGL
 #include <wayland-egl.h>
@@ -50,16 +50,13 @@
 #include "renderer-gl/gl-renderer.h"
 #include "renderer-pixman/pixman-renderer.h"
 #include "renderer-vulkan/vulkan-renderer.h"
-#include "renderer-borders.h"
 #include "shared/weston-drm-fourcc.h"
 #include "shared/weston-egl-ext.h"
 #include "shared/helpers.h"
 #include "shared/image-loader.h"
 #include "shared/os-compatibility.h"
-#include "shared/cairo-util.h"
 #include "shared/timespec-util.h"
 #include "shared/xalloc.h"
-#include "xdg-shell-client-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "linux-dmabuf.h"
 #include <libweston/pixel-formats.h>
@@ -85,7 +82,6 @@ struct wayland_backend {
 		struct wl_display *wl_display;
 		struct wl_registry *registry;
 		struct wl_compositor *compositor;
-		struct xdg_wm_base *xdg_wm_base;
 		struct wl_shm *shm;
 
 		struct wl_list output_list;
@@ -97,9 +93,7 @@ struct wayland_backend {
 	bool sprawl_across_outputs;
 	bool fullscreen;
 
-	struct theme *theme;
-	struct wl_cursor_theme *cursor_theme;
-	struct wl_cursor *cursor;
+	struct libdecor *libdecor;
 
 	struct wl_list input_list;
 	/* These struct wayland_input objects are waiting for the outer
@@ -120,16 +114,13 @@ struct wayland_output {
 		struct wl_output *output;
 		uint32_t global_id;
 
-		struct xdg_surface *xdg_surface;
-		struct xdg_toplevel *xdg_toplevel;
+		struct libdecor_frame *frame;
+
 		int configure_width, configure_height;
-		bool wait_for_configure;
+		bool fullscreen;
 	} parent;
 
-	int keyboard_count;
-
 	char *title;
-	struct frame *frame;
 
 	struct {
 		struct wl_egl_window *egl_window;
@@ -140,12 +131,11 @@ struct wayland_output {
 		struct wl_list free_buffers;
 	} shm;
 
-	struct weston_renderer_borders borders;
-
 	struct weston_mode mode;
 	struct weston_mode native_mode;
 
 	struct wl_callback *frame_cb;
+	struct wl_event_source *close_idle;
 };
 
 struct wayland_parent_output {
@@ -189,10 +179,8 @@ struct wayland_shm_buffer {
 	size_t size;
 	int width;
 	int height;
-	int frame_damaged;
 
 	weston_renderbuffer_t renderbuffer;
-	cairo_surface_t *c_surface;
 };
 
 struct wayland_input {
@@ -205,11 +193,6 @@ struct wayland_input {
 		struct wl_pointer *pointer;
 		struct wl_keyboard *keyboard;
 		struct wl_touch *touch;
-
-		struct {
-			struct wl_surface *surface;
-			int32_t hx, hy;
-		} cursor;
 	} parent;
 
 	struct weston_touch_device *touch_device;
@@ -219,7 +202,6 @@ struct wayland_input {
 	uint32_t enter_serial;
 	uint32_t touch_points;
 	bool touch_active;
-	bool has_focus;
 	int seat_version;
 
 	struct wayland_output *output;
@@ -268,7 +250,6 @@ wayland_shm_buffer_destroy(struct wayland_shm_buffer *buffer)
 	struct wayland_output *output = buffer->output;
 	const struct weston_renderer *renderer;
 
-	cairo_surface_destroy(buffer->c_surface);
 	if (output) {
 		renderer = output->base.compositor->renderer;
 		renderer->destroy_renderbuffer(buffer->renderbuffer);
@@ -326,7 +307,6 @@ wayland_output_get_shm_buffer(struct wayland_output *output)
 
 	struct wl_shm_pool *pool;
 	int width, height, stride;
-	struct weston_geometry area;
 	int fd;
 	unsigned char *data;
 
@@ -339,15 +319,9 @@ wayland_output_get_shm_buffer(struct wayland_output *output)
 		return sb;
 	}
 
-	if (output->frame) {
-		width = frame_width(output->frame);
-		height = frame_height(output->frame);
-	} else {
-		width = output->base.current_mode->width;
-		height = output->base.current_mode->height;
-	}
-
-	stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, width);
+	width = output->base.current_mode->width;
+	height = output->base.current_mode->height;
+	stride = width * pfmt->bpp / 8;
 
 	fd = os_create_anonymous_file(height * stride);
 	if (fd < 0) {
@@ -377,8 +351,6 @@ wayland_output_get_shm_buffer(struct wayland_output *output)
 	wl_list_init(&sb->free_link);
 	wl_list_insert(&output->shm.buffers, &sb->link);
 
-	sb->frame_damaged = 1;
-
 	sb->data = data;
 	sb->width = width;
 	sb->height = height;
@@ -396,28 +368,12 @@ wayland_output_get_shm_buffer(struct wayland_output *output)
 
 	memset(data, 0, sb->size);
 
-	sb->c_surface =
-		cairo_image_surface_create_for_data(data, CAIRO_FORMAT_ARGB32,
-						    width, height, stride);
-
-	if (output->frame) {
-		frame_interior(output->frame, &area.x, &area.y,
-			       &area.width, &area.height);
-		assert(area.width == output->base.current_mode->width);
-		assert(area.height == output->base.current_mode->height);
-	} else {
-		area.x = 0;
-		area.y = 0;
-	}
-
 	renderer = b->compositor->renderer;
 
-	/* Address only the interior, excluding output decorations */
 	if (renderer->type == WESTON_RENDERER_PIXMAN)
 		sb->renderbuffer =
 			renderer->create_renderbuffer(&output->base, pfmt,
-						      (uint32_t *)(data + area.y * stride) + area.x,
-						      stride,
+						      data, stride,
 						      wayland_rb_discarded_cb,
 						      sb);
 
@@ -450,20 +406,6 @@ frame_done(void *data, struct wl_callback *callback, uint32_t time)
 static const struct wl_callback_listener frame_listener = {
 	frame_done
 };
-
-#if defined(ENABLE_EGL) || defined(ENABLE_VULKAN)
-static void
-wayland_output_update_renderer_border(struct wayland_output *output)
-{
-	if (!output->frame)
-		return;
-	if (!(frame_status(output->frame) & FRAME_STATUS_REPAINT))
-		return;
-
-	weston_renderer_borders_update(&output->borders, output->frame,
-				       &output->base);
-}
-#endif
 
 static int
 wayland_output_start_repaint_loop(struct weston_output *output_base)
@@ -501,8 +443,6 @@ wayland_output_repaint_gl(struct weston_output *output_base)
 	output->frame_cb = wl_surface_frame(output->parent.surface);
 	wl_callback_add_listener(output->frame_cb, &frame_listener, output);
 
-	wayland_output_update_renderer_border(output);
-
 	ec->renderer->repaint_output(&output->base, &damage, NULL);
 
 	pixman_region32_fini(&damage);
@@ -530,8 +470,6 @@ wayland_output_repaint_vulkan(struct weston_output *output_base)
 	output->frame_cb = wl_surface_frame(output->parent.surface);
 	wl_callback_add_listener(output->frame_cb, &frame_listener, output);
 
-	wayland_output_update_renderer_border(output);
-
 	ec->renderer->repaint_output(&output->base, &damage, NULL);
 
 	pixman_region32_fini(&damage);
@@ -541,78 +479,16 @@ wayland_output_repaint_vulkan(struct weston_output *output_base)
 #endif
 
 static void
-wayland_output_update_shm_border(struct wayland_shm_buffer *buffer)
-{
-	int32_t ix, iy, iwidth, iheight, fwidth, fheight;
-	cairo_t *cr;
-
-	if (!buffer->output->frame || !buffer->frame_damaged)
-		return;
-
-	cr = cairo_create(buffer->c_surface);
-
-	frame_interior(buffer->output->frame, &ix, &iy, &iwidth, &iheight);
-	fwidth = frame_width(buffer->output->frame);
-	fheight = frame_height(buffer->output->frame);
-
-	/* Set the clip so we don't unnecisaraly damage the surface */
-	cairo_move_to(cr, ix, iy);
-	cairo_rel_line_to(cr, iwidth, 0);
-	cairo_rel_line_to(cr, 0, iheight);
-	cairo_rel_line_to(cr, -iwidth, 0);
-	cairo_line_to(cr, ix, iy);
-	cairo_line_to(cr, 0, iy);
-	cairo_line_to(cr, 0, fheight);
-	cairo_line_to(cr, fwidth, fheight);
-	cairo_line_to(cr, fwidth, 0);
-	cairo_line_to(cr, 0, 0);
-	cairo_line_to(cr, 0, iy);
-	cairo_close_path(cr);
-	cairo_clip(cr);
-
-	/* Draw using a pattern so that the final result gets clipped */
-	cairo_push_group(cr);
-	frame_repaint(buffer->output->frame, cr);
-	cairo_pop_group_to_source(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_paint(cr);
-
-	cairo_destroy(cr);
-}
-
-static void
 wayland_shm_buffer_attach(struct wayland_shm_buffer *sb,
 			  pixman_region32_t *repaint_damage)
 {
 	pixman_region32_t damage;
 	pixman_box32_t *rects;
-	int32_t ix, iy, iwidth, iheight, fwidth, fheight;
 	int i, n;
 
 	pixman_region32_init(&damage);
 	weston_region_global_to_output(&damage, &sb->output->base,
 				       repaint_damage);
-
-	if (sb->output->frame) {
-		frame_interior(sb->output->frame, &ix, &iy, &iwidth, &iheight);
-		fwidth = frame_width(sb->output->frame);
-		fheight = frame_height(sb->output->frame);
-
-		pixman_region32_translate(&damage, ix, iy);
-
-		if (sb->frame_damaged) {
-			pixman_region32_union_rect(&damage, &damage,
-						   0, 0, fwidth, iy);
-			pixman_region32_union_rect(&damage, &damage,
-						   0, iy, ix, iheight);
-			pixman_region32_union_rect(&damage, &damage,
-						   ix + iwidth, iy,
-						   fwidth - (ix + iwidth), iheight);
-			pixman_region32_union_rect(&damage, &damage,
-						   0, iy + iheight,
-						   fwidth, fheight - (iy + iheight));
-		}
-	}
 
 	rects = pixman_region32_rectangles(&damage, &n);
 	wl_surface_attach(sb->output->parent.surface, sb->buffer, 0, 0);
@@ -640,15 +516,8 @@ wayland_output_repaint_pixman(struct weston_output *output_base)
 
 	weston_output_flush_damage_for_primary_plane(output_base, &damage);
 
-	if (output->frame) {
-		if (frame_status(output->frame) & FRAME_STATUS_REPAINT)
-			wl_list_for_each(sb, &output->shm.buffers, link)
-				sb->frame_damaged = 1;
-	}
-
 	sb = wayland_output_get_shm_buffer(output);
 
-	wayland_output_update_shm_border(sb);
 	b->compositor->renderer->repaint_output(output_base, &damage,
 						sb->renderbuffer);
 
@@ -658,10 +527,9 @@ wayland_output_repaint_pixman(struct weston_output *output_base)
 
 	output->frame_cb = wl_surface_frame(output->parent.surface);
 	wl_callback_add_listener(output->frame_cb, &frame_listener, output);
+
 	wl_surface_commit(output->parent.surface);
 	wl_display_flush(b->parent.wl_display);
-
-	sb->frame_damaged = 0;
 
 	return 0;
 }
@@ -671,14 +539,9 @@ wayland_backend_destroy_output_surface(struct wayland_output *output)
 {
 	assert(output->parent.surface);
 
-	if (output->parent.xdg_toplevel) {
-		xdg_toplevel_destroy(output->parent.xdg_toplevel);
-		output->parent.xdg_toplevel = NULL;
-	}
-
-	if (output->parent.xdg_surface) {
-		xdg_surface_destroy(output->parent.xdg_surface);
-		output->parent.xdg_surface = NULL;
+	if (output->parent.frame) {
+		libdecor_frame_unref(output->parent.frame);
+		output->parent.frame = NULL;
 	}
 
 	wl_surface_destroy(output->parent.surface);
@@ -714,16 +577,12 @@ wayland_output_disable(struct weston_output *base)
 		break;
 #ifdef ENABLE_EGL
 	case WESTON_RENDERER_GL:
-		weston_renderer_borders_fini(&output->borders, &output->base);
-
 		renderer->gl->output_destroy(&output->base);
 		wl_egl_window_destroy(output->gl.egl_window);
 		break;
 #endif
 #ifdef ENABLE_VULKAN
 	case WESTON_RENDERER_VULKAN:
-		weston_renderer_borders_fini(&output->borders, &output->base);
-
 		renderer->vulkan->output_destroy(&output->base);
 		break;
 #endif
@@ -732,9 +591,6 @@ wayland_output_disable(struct weston_output *base)
 	}
 
 	wayland_backend_destroy_output_surface(output);
-
-	if (output->frame)
-		frame_destroy(output->frame);
 
 	return 0;
 }
@@ -753,6 +609,9 @@ wayland_output_destroy(struct weston_output *base)
 	if (output->frame_cb)
 		wl_callback_destroy(output->frame_cb);
 
+	if (output->close_idle)
+		wl_event_source_remove(output->close_idle);
+
 	free(output->title);
 	free(output);
 }
@@ -767,21 +626,11 @@ wayland_output_init_gl_renderer(struct wayland_output *output)
 	struct gl_renderer_output_options options = {
 		.formats = b->formats,
 		.formats_count = b->formats_count,
+		.area.width = mode->width,
+		.area.height = mode->height,
+		.fb_size.width = mode->width,
+		.fb_size.height = mode->height,
 	};
-
-	if (output->frame) {
-		frame_interior(output->frame, &options.area.x, &options.area.y,
-			       &options.area.width, &options.area.height);
-		options.fb_size.width = frame_width(output->frame);
-		options.fb_size.height = frame_height(output->frame);
-	} else {
-		options.area.x = 0;
-		options.area.y = 0;
-		options.area.width = mode->width;
-		options.area.height = mode->height;
-		options.fb_size.width = mode->width;
-		options.fb_size.height = mode->height;
-	}
 
 	output->gl.egl_window =
 		wl_egl_window_create(output->parent.surface,
@@ -817,21 +666,11 @@ wayland_output_init_vulkan_renderer(struct wayland_output *output)
 	struct vulkan_renderer_surface_options options = {
 		.formats = b->formats,
 		.formats_count = b->formats_count,
+		.area.width = mode->width,
+		.area.height = mode->height,
+		.fb_size.width = mode->width,
+		.fb_size.height = mode->height,
 	};
-
-	if (output->frame) {
-		frame_interior(output->frame, &options.area.x, &options.area.y,
-			       &options.area.width, &options.area.height);
-		options.fb_size.width = frame_width(output->frame);
-		options.fb_size.height = frame_height(output->frame);
-	} else {
-		options.area.x = 0;
-		options.area.y = 0;
-		options.area.width = mode->width;
-		options.area.height = mode->height;
-		options.fb_size.width = mode->width;
-		options.fb_size.height = mode->height;
-	}
 
 	options.wayland_display = b->parent.wl_display;
 	options.wayland_surface = output->parent.surface;
@@ -867,133 +706,52 @@ static void
 wayland_output_resize_surface(struct wayland_output *output)
 {
 	struct wayland_backend *b = output->backend;
-	/* Defaults for without frame: */
 	struct weston_size fb_size = {
 		.width = output->base.current_mode->width,
 		.height = output->base.current_mode->height
 	};
-	struct weston_geometry area = {
-		.x = 0,
-		.y = 0,
-		.width = fb_size.width,
-		.height = fb_size.height
-	};
-	struct weston_geometry inp = area;
-	struct weston_geometry opa = area;
+	struct libdecor_state *state;
 	struct wl_region *region;
 
 	assert(b->compositor);
 	assert(b->compositor->renderer);
 
-	if (output->frame) {
-		frame_resize_inside(output->frame, area.width, area.height);
-		frame_interior(output->frame, &area.x, &area.y, NULL, NULL);
-		fb_size.width = frame_width(output->frame);
-		fb_size.height = frame_height(output->frame);
-
-		frame_input_rect(output->frame, &inp.x, &inp.y,
-				 &inp.width, &inp.height);
-		frame_opaque_rect(output->frame, &opa.x, &opa.y,
-				  &opa.width, &opa.height);
-	}
-
 	region = wl_compositor_create_region(b->parent.compositor);
-	wl_region_add(region, inp.x, inp.y, inp.width, inp.height);
-	wl_surface_set_input_region(output->parent.surface, region);
-	wl_region_destroy(region);
-
-	if (output->parent.xdg_surface) {
-		xdg_surface_set_window_geometry(output->parent.xdg_surface,
-						inp.x, inp.y,
-						inp.width, inp.height);
-	}
-
-	region = wl_compositor_create_region(b->parent.compositor);
-	wl_region_add(region, opa.x, opa.y, opa.width, opa.height);
+	wl_region_add(region, 0, 0, fb_size.width, fb_size.height);
 	wl_surface_set_opaque_region(output->parent.surface, region);
 	wl_region_destroy(region);
 
+	/* We get here from mode switch, so in the case where we
+	 * get here from frame_configure, we're being a tiny
+	 * bit wasteful.
+	 */
+	state = libdecor_state_new(fb_size.width, fb_size.height);
+	libdecor_frame_commit(output->parent.frame, state, NULL);
+	libdecor_state_free(state);
+
 #ifdef ENABLE_EGL
-	if (output->gl.egl_window) {
+	if (output->gl.egl_window)
 		wl_egl_window_resize(output->gl.egl_window,
 				     fb_size.width, fb_size.height, 0, 0);
-		weston_renderer_resize_output(&output->base, &fb_size, &area);
-
-		/* These will need to be re-created due to the resize */
-		weston_renderer_borders_fini(&output->borders, &output->base);
-	} else
 #endif
-#ifdef ENABLE_VULKAN
-	if (b->compositor->renderer->type == WESTON_RENDERER_VULKAN) {
-		weston_renderer_resize_output(&output->base, &fb_size, &area);
-
-		/* These will need to be re-created due to the resize */
-		weston_renderer_borders_fini(&output->borders, &output->base);
-	} else
-#endif
-	{
-		/*
-		 * Pixman-renderer never knows about decorations, we blit them
-		 * ourselves.
-		 */
-		struct weston_size pm_size = {
-			.width = area.width,
-			.height = area.height
-		};
-		weston_renderer_resize_output(&output->base, &pm_size, NULL);
-	}
+	weston_renderer_resize_output(&output->base, &fb_size, NULL);
 
 	wayland_output_destroy_shm_buffers(output);
 }
 
-static int
+static void
 wayland_output_set_windowed(struct wayland_output *output)
 {
-	struct wayland_backend *b = output->backend;
-
-	if (output->frame)
-		return 0;
-
-	if (!b->theme) {
-		b->theme = theme_create();
-		if (!b->theme)
-			return -1;
-	}
-	output->frame = frame_create(b->theme, 100, 100,
-	                             FRAME_BUTTON_CLOSE, output->title, NULL);
-	if (!output->frame)
-		return -1;
-
-	if (output->keyboard_count)
-		frame_set_flag(output->frame, FRAME_FLAG_ACTIVE);
-
 	wayland_output_resize_surface(output);
-
-	if (output->parent.xdg_toplevel) {
-		xdg_toplevel_unset_fullscreen(output->parent.xdg_toplevel);
-	} else {
-		abort();
-	}
-
-	return 0;
+	libdecor_frame_unset_fullscreen(output->parent.frame);
 }
 
 static void
 wayland_output_set_fullscreen(struct wayland_output *output,
 			      uint32_t framerate, struct wl_output *target)
 {
-	if (output->frame) {
-		frame_destroy(output->frame);
-		output->frame = NULL;
-	}
-
 	wayland_output_resize_surface(output);
-
-	if (output->parent.xdg_toplevel) {
-		xdg_toplevel_set_fullscreen(output->parent.xdg_toplevel, target);
-	} else {
-		abort();
-	}
+	libdecor_frame_set_fullscreen(output->parent.frame, target);
 }
 
 static int
@@ -1032,9 +790,18 @@ wayland_output_switch_mode_finish(struct wayland_output *output)
 }
 
 static int
-wayland_output_switch_mode_xdg(struct wayland_output *output,
-			       struct weston_mode *mode)
+wayland_output_switch_mode(struct weston_output *output_base,
+			   struct weston_mode *mode)
 {
+	struct wayland_output *output = to_wayland_output(output_base);
+
+	assert(output);
+
+	if (mode == NULL) {
+		weston_log("mode is NULL.\n");
+		return -1;
+	}
+
 	if (output->backend->sprawl_across_outputs)
 		return -1;
 
@@ -1059,81 +826,77 @@ wayland_output_switch_mode_xdg(struct wayland_output *output,
 	return wayland_output_switch_mode_finish(output);
 }
 
-static int
-wayland_output_switch_mode(struct weston_output *output_base,
-			   struct weston_mode *mode)
-{
-	struct wayland_output *output = to_wayland_output(output_base);
-
-	assert(output);
-
-	if (mode == NULL) {
-		weston_log("mode is NULL.\n");
-		return -1;
-	}
-
-	if (output->parent.xdg_surface)
-		return wayland_output_switch_mode_xdg(output, mode);
-
-	return -1;
-}
-
 static void
-handle_xdg_surface_configure(void *data, struct xdg_surface *surface,
-			 uint32_t serial)
-{
-	xdg_surface_ack_configure(surface, serial);
-}
-
-static const struct xdg_surface_listener xdg_surface_listener = {
-	handle_xdg_surface_configure
-};
-
-static void
-handle_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
-			  int32_t width, int32_t height,
-			  struct wl_array *states)
+handle_frame_configure(struct libdecor_frame *frame,
+		       struct libdecor_configuration *configuration,
+		       void *data)
 {
 	struct wayland_output *output = data;
+	enum libdecor_window_state window_state;
+	struct libdecor_state *state;
 	bool should_send_resize = false;
+	int width, height;
+
+	if (libdecor_configuration_get_window_state(configuration,
+						    &window_state)) {
+		output->parent.fullscreen =
+			window_state & LIBDECOR_WINDOW_STATE_FULLSCREEN;
+	}
+
+	if (!libdecor_configuration_get_content_size(configuration, frame,
+						     &width, &height)) {
+		width = output->parent.configure_width;
+		height = output->parent.configure_height;
+	}
 
 	output->parent.configure_width = width;
 	output->parent.configure_height = height;
 
-	output->parent.wait_for_configure = false;
-
 	if (width > 0 && height > 0) {
-		if (output->frame) {
-			int32_t top, bottom, left, right;
-			frame_border_sizes(output->frame, &top, &bottom,
-					   &left, &right);
-			width -= left + right;
-			height -= top + bottom;
-		}
-
 		if (output->native_mode.width != width ||
 		    output->native_mode.height != height)
 			should_send_resize = true;
 
 		output->native_mode.width = width;
 		output->native_mode.height = height;
+	}
 
-		if (should_send_resize &&
-		    weston_output_mode_set_native(&output->base,
-						  &output->native_mode,
-						  output->base.current_scale) < 0) {
-			output->native_mode.width = output->mode.width;
-			output->native_mode.height = output->mode.height;
-			weston_log("Mode switch failed\n");
-		}
+	/* This must be done unconditionally to ack the configure event */
+	state = libdecor_state_new(output->base.current_mode->width, output->base.current_mode->height);
+	libdecor_frame_commit(frame, state, configuration);
+	libdecor_state_free(state);
+
+	if (should_send_resize &&
+	    weston_output_mode_set_native(&output->base,
+					  &output->native_mode,
+					  output->base.current_scale) < 0) {
+		output->native_mode.width = output->mode.width;
+		output->native_mode.height = output->mode.height;
+		weston_log("Mode switch failed\n");
+	} else {
+		/* May just be a focus change, so commit to udpate the decor */
+		wl_surface_commit(output->parent.surface);
 	}
 }
 
 static void
-handle_xdg_toplevel_close(void *data, struct xdg_toplevel *xdg_toplevel)
+wayland_output_close_idle(void *data)
 {
 	struct wayland_output *output = data;
-	struct weston_compositor *compositor = output->base.compositor;
+	struct wayland_backend *b = output->backend;
+	struct weston_compositor *compositor = b->compositor;
+	struct wayland_input *input;
+
+	output->close_idle = NULL;
+
+	wl_list_for_each(input, &b->input_list, link) {
+		if (input->output == output)
+			input->output = NULL;
+		if (input->keyboard_focus == output)
+			input->keyboard_focus = NULL;
+		if (input->touch_focus == output)
+			input->touch_focus = NULL;
+	}
 
 	wayland_output_destroy(&output->base);
 
@@ -1141,13 +904,61 @@ handle_xdg_toplevel_close(void *data, struct xdg_toplevel *xdg_toplevel)
 		weston_compositor_exit(compositor);
 }
 
-static const struct xdg_toplevel_listener xdg_toplevel_listener = {
-	handle_xdg_toplevel_configure,
-	handle_xdg_toplevel_close,
+static void
+handle_frame_close(struct libdecor_frame *frame, void *data)
+{
+	struct wayland_output *output = data;
+	struct wl_event_loop *loop;
+
+	/* We're not supposed to unref libdecor from the close handler, so
+	 * register an idle callback to clean up the output instead.
+	 */
+	if (output->close_idle)
+		return;
+
+	loop = wl_display_get_event_loop(output->backend->compositor->wl_display);
+	output->close_idle = wl_event_loop_add_idle(loop,
+						    wayland_output_close_idle,
+						    output);
+}
+
+static void
+handle_frame_commit(struct libdecor_frame *frame, void *data)
+{
+	struct wayland_output *output = data;
+
+	wl_surface_commit(output->parent.surface);
+}
+
+static void
+handle_frame_dismiss_popup(struct libdecor_frame *frame,
+			   const char *seat_name, void *data)
+{
+}
+
+static struct libdecor_frame_interface libdecor_frame_interface = {
+	.configure = handle_frame_configure,
+	.close = handle_frame_close,
+	.commit = handle_frame_commit,
+	.dismiss_popup = handle_frame_dismiss_popup,
 };
 
+static const char *output_surface_tag = "weston-wayland-backend-output";
+
+static struct wayland_output *
+wayland_output_from_surface(struct wl_surface *surface)
+{
+	assert(surface);
+
+	if (wl_proxy_get_tag((struct wl_proxy *) surface) != &output_surface_tag)
+		return NULL;
+
+	return wl_surface_get_user_data(surface);
+}
+
 static int
-wayland_backend_create_output_surface(struct wayland_output *output)
+wayland_backend_create_output_surface(struct wayland_output *output,
+				      bool fullscreen)
 {
 	struct wayland_backend *b = output->backend;
 
@@ -1159,30 +970,33 @@ wayland_backend_create_output_surface(struct wayland_output *output)
 		return -1;
 
 	wl_surface_set_user_data(output->parent.surface, output);
+	/* We receive events for libdecor's surfaces too. In order to tell
+	 * which surfaces we own, we need to set a tag on them.
+	 */
+	wl_proxy_set_tag((struct wl_proxy *) output->parent.surface,
+			 &output_surface_tag);
 
-	if (b->parent.xdg_wm_base) {
-		output->parent.xdg_surface =
-		xdg_wm_base_get_xdg_surface(b->parent.xdg_wm_base,
-					    output->parent.surface);
-		xdg_surface_add_listener(output->parent.xdg_surface,
-					 &xdg_surface_listener, output);
-
-		output->parent.xdg_toplevel =
-			xdg_surface_get_toplevel(output->parent.xdg_surface);
-		xdg_toplevel_add_listener(output->parent.xdg_toplevel,
-					  &xdg_toplevel_listener, output);
-
-		xdg_toplevel_set_title(output->parent.xdg_toplevel, output->title);
-
-		wl_surface_commit(output->parent.surface);
-
-		output->parent.wait_for_configure = true;
-
-		while (output->parent.wait_for_configure)
-			wl_display_dispatch(b->parent.wl_display);
-
-		weston_log("wayland-backend: Using xdg_wm_base\n");
+	output->parent.frame = libdecor_decorate(b->libdecor,
+						 output->parent.surface,
+						 &libdecor_frame_interface,
+						 output);
+	if (!output->parent.frame) {
+		wl_surface_destroy(output->parent.surface);
+		output->parent.surface = NULL;
+		return -1;
 	}
+	libdecor_frame_unset_capabilities(output->parent.frame,
+					   LIBDECOR_ACTION_MINIMIZE);
+	libdecor_frame_unset_capabilities(output->parent.frame,
+					   LIBDECOR_ACTION_FULLSCREEN);
+
+	libdecor_frame_set_title(output->parent.frame, output->title);
+
+	if (fullscreen)
+		libdecor_frame_set_fullscreen(output->parent.frame,
+					      output->parent.output);
+
+	libdecor_frame_map(output->parent.frame);
 
 	return 0;
 }
@@ -1209,7 +1023,7 @@ wayland_output_enable(struct weston_output *base)
 		   (int)output->base.pos.c.y);
 
 	if (!output->parent.surface)
-		ret = wayland_backend_create_output_surface(output);
+		ret = wayland_backend_create_output_surface(output, false);
 
 	if (ret < 0)
 		return -1;
@@ -1527,26 +1341,16 @@ static int
 wayland_output_setup_fullscreen(struct wayland_output *output,
 				struct wayland_head *head)
 {
-	struct wayland_backend *b = output->backend;
-	int width = 0, height = 0;
+	int width, height;
 
 	output->base.current_scale = 1;
 	output->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
-	if (wayland_backend_create_output_surface(output) < 0)
+	if (wayland_backend_create_output_surface(output, true) < 0)
 		return -1;
 
-	/* What should size be set if conditional is false? */
-	if (b->parent.xdg_wm_base) {
-		if (output->parent.xdg_toplevel)
-			xdg_toplevel_set_fullscreen(output->parent.xdg_toplevel,
-						    output->parent.output);
-
-		wl_display_roundtrip(b->parent.wl_display);
-
-		width = output->parent.configure_width;
-		height = output->parent.configure_height;
-	}
+	width = output->parent.configure_width;
+	height = output->parent.configure_height;
 
 	if (wayland_output_set_size(&output->base, width, height) < 0)
 		goto err_set_size;
@@ -1568,47 +1372,25 @@ err_set_size:
 
 /* parent input interface */
 static void
-input_set_cursor(struct wayland_input *input)
-{
-
-	struct wl_buffer *buffer;
-	struct wl_cursor_image *image;
-
-	if (!input->backend->cursor)
-		return; /* Couldn't load the cursor. Can't set it */
-
-	image = input->backend->cursor->images[0];
-	buffer = wl_cursor_image_get_buffer(image);
-	if (!buffer)
-		return;
-
-	wl_pointer_set_cursor(input->parent.pointer, input->enter_serial,
-			      input->parent.cursor.surface,
-			      image->hotspot_x, image->hotspot_y);
-
-	wl_surface_attach(input->parent.cursor.surface, buffer, 0, 0);
-	wl_surface_damage(input->parent.cursor.surface, 0, 0,
-			  image->width, image->height);
-	wl_surface_commit(input->parent.cursor.surface);
-}
-
-static void
 input_handle_pointer_enter(void *data, struct wl_pointer *pointer,
 			   uint32_t serial, struct wl_surface *surface,
 			   wl_fixed_t fixed_x, wl_fixed_t fixed_y)
 {
 	struct wayland_input *input = data;
-	int32_t fx, fy;
-	enum theme_location location;
+	struct wayland_output *output;
 	double x, y;
 	struct weston_coord_global pos;
 
 	if (!surface) {
 		input->output = NULL;
-		input->has_focus = false;
 		clear_pointer_focus(&input->base);
 		return;
 	}
+
+	/* Ignore libdecor surfaces */
+	output = wayland_output_from_surface(surface);
+	if (!output)
+		return;
 
 	x = wl_fixed_to_double(fixed_x);
 	y = wl_fixed_to_double(fixed_y);
@@ -1616,34 +1398,13 @@ input_handle_pointer_enter(void *data, struct wl_pointer *pointer,
 	/* XXX: If we get a modifier event immediately before the focus,
 	 *      we should try to keep the same serial. */
 	input->enter_serial = serial;
-	input->output = wl_surface_get_user_data(surface);
+	input->output = output;
 
-	if (input->output->frame) {
-		location = frame_pointer_enter(input->output->frame, input,
-					       x, y);
-		frame_interior(input->output->frame, &fx, &fy, NULL, NULL);
-		x -= fx;
-		y -= fy;
+	pos = weston_coord_global_from_output_point(x, y, &output->base);
 
-		if (frame_status(input->output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&input->output->base);
-	} else {
-		location = THEME_LOCATION_CLIENT_AREA;
-	}
-
-	pos = weston_coord_global_from_output_point(x, y,
-						    &input->output->base);
-
-	if (location == THEME_LOCATION_CLIENT_AREA) {
-		input->has_focus = true;
-		notify_pointer_focus(&input->base, &input->output->base, pos);
-		wl_pointer_set_cursor(input->parent.pointer,
-				      input->enter_serial, NULL, 0, 0);
-	} else {
-		input->has_focus = false;
-		clear_pointer_focus(&input->base);
-		input_set_cursor(input);
-	}
+	notify_pointer_focus(&input->base, &output->base, pos);
+	wl_pointer_set_cursor(input->parent.pointer,
+			      input->enter_serial, NULL, 0, 0);
 }
 
 static void
@@ -1651,20 +1412,17 @@ input_handle_pointer_leave(void *data, struct wl_pointer *pointer,
 			   uint32_t serial, struct wl_surface *surface)
 {
 	struct wayland_input *input = data;
+	struct wayland_output *output = wayland_output_from_surface(surface);
+
+	/* Ignore libdecor surfaces */
+	if (!output)
+		return;
 
 	if (!input->output)
 		return;
 
-	if (input->output->frame) {
-		frame_pointer_leave(input->output->frame, input);
-
-		if (frame_status(input->output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&input->output->base);
-	}
-
 	clear_pointer_focus(&input->base);
 	input->output = NULL;
-	input->has_focus = false;
 }
 
 static void
@@ -1672,9 +1430,6 @@ input_handle_motion(void *data, struct wl_pointer *pointer,
 		    uint32_t time, wl_fixed_t fixed_x, wl_fixed_t fixed_y)
 {
 	struct wayland_input *input = data;
-	int32_t fx, fy;
-	enum theme_location location;
-	bool want_frame = false;
 	double x, y;
 	struct weston_coord_global pos;
 	struct weston_pointer_motion_event event;
@@ -1686,47 +1441,17 @@ input_handle_motion(void *data, struct wl_pointer *pointer,
 	x = wl_fixed_to_double(fixed_x);
 	y = wl_fixed_to_double(fixed_y);
 
-	if (input->output->frame) {
-		location = frame_pointer_motion(input->output->frame, input,
-						x, y);
-		frame_interior(input->output->frame, &fx, &fy, NULL, NULL);
-		x -= fx;
-		y -= fy;
-
-		if (frame_status(input->output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&input->output->base);
-	} else {
-		location = THEME_LOCATION_CLIENT_AREA;
-	}
-
 	pos = weston_coord_global_from_output_point(x, y,
 						    &input->output->base);
 
-	if (input->has_focus && location != THEME_LOCATION_CLIENT_AREA) {
-		input_set_cursor(input);
-		clear_pointer_focus(&input->base);
-		input->has_focus = false;
-		want_frame = true;
-	} else if (!input->has_focus &&
-		   location == THEME_LOCATION_CLIENT_AREA) {
-		wl_pointer_set_cursor(input->parent.pointer,
-				      input->enter_serial, NULL, 0, 0);
-		notify_pointer_focus(&input->base, &input->output->base, pos);
-		input->has_focus = true;
-		want_frame = true;
-	}
+	timespec_from_msec(&ts, time);
 
-	if (location == THEME_LOCATION_CLIENT_AREA) {
-		timespec_from_msec(&ts, time);
+	weston_pointer_motion_event_init(&event, &ts, &input->base,
+					 WESTON_POINTER_MOTION_ABS,
+					 &pos, NULL, NULL);
+	notify_motion(&event);
 
-		weston_pointer_motion_event_init(&event, &ts, &input->base,
-						 WESTON_POINTER_MOTION_ABS,
-						 &pos, NULL, NULL);
-		notify_motion(&event);
-		want_frame = true;
-	}
-
-	if (want_frame && input->seat_version < WL_POINTER_FRAME_SINCE_VERSION)
+	if (input->seat_version < WL_POINTER_FRAME_SINCE_VERSION)
 		notify_pointer_frame(&input->base);
 }
 
@@ -1736,60 +1461,20 @@ input_handle_button(void *data, struct wl_pointer *pointer,
 		    enum wl_pointer_button_state state)
 {
 	struct wayland_input *input = data;
-	enum theme_location location;
 	struct timespec ts;
 	struct weston_pointer_button_event button_event;
 
 	if (!input->output)
 		return;
 
-	if (input->output->frame) {
-		location = frame_pointer_button(input->output->frame, input,
-						button, state);
+	timespec_from_msec(&ts, time);
 
-		if (frame_status(input->output->frame) & FRAME_STATUS_MOVE) {
-			if (input->output->parent.xdg_toplevel)
-				xdg_toplevel_move(input->output->parent.xdg_toplevel,
-						  input->parent.seat, serial);
-			frame_status_clear(input->output->frame,
-					   FRAME_STATUS_MOVE);
-			return;
-		}
+	weston_pointer_button_event_init(&button_event, &ts,
+					 &input->base, button, state);
+	notify_button(&button_event);
 
-		if (frame_status(input->output->frame) & FRAME_STATUS_CLOSE) {
-			wayland_output_destroy(&input->output->base);
-			input->output = NULL;
-			input->keyboard_focus = NULL;
-
-			if (wl_list_empty(&input->backend->compositor->output_list))
-				weston_compositor_exit(input->backend->compositor);
-
-			return;
-		}
-		if (frame_status(input->output->frame) & FRAME_STATUS_RESIZE) {
-			xdg_toplevel_resize(input->output->parent.xdg_toplevel,
-					    input->parent.seat, serial,
-					    location);
-			frame_status_clear(input->output->frame,
-					   FRAME_STATUS_RESIZE);
-		}
-
-		if (frame_status(input->output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&input->output->base);
-	} else {
-		location = THEME_LOCATION_CLIENT_AREA;
-	}
-
-	if (location == THEME_LOCATION_CLIENT_AREA) {
-		timespec_from_msec(&ts, time);
-
-		weston_pointer_button_event_init(&button_event, &ts,
-						 &input->base, button, state);
-		notify_button(&button_event);
-
-		if (input->seat_version < WL_POINTER_FRAME_SINCE_VERSION)
-			notify_pointer_frame(&input->base);
-	}
+	if (input->seat_version < WL_POINTER_FRAME_SINCE_VERSION)
+		notify_pointer_frame(&input->base);
 }
 
 static void
@@ -1949,33 +1634,18 @@ input_handle_keyboard_enter(void *data,
 			    struct wl_array *keys)
 {
 	struct wayland_input *input = data;
-	struct wayland_output *focus;
-
-	focus = input->keyboard_focus;
-	if (focus) {
-		/* This shouldn't happen */
-		focus->keyboard_count--;
-		if (!focus->keyboard_count && focus->frame)
-			frame_unset_flag(focus->frame, FRAME_FLAG_ACTIVE);
-		if (frame_status(focus->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&focus->base);
-	}
+	struct wayland_output *output;
 
 	if (!surface) {
 		input->keyboard_focus = NULL;
 		return;
 	}
 
-	input->keyboard_focus = wl_surface_get_user_data(surface);
-	input->keyboard_focus->keyboard_count++;
+	output = wayland_output_from_surface(surface);
+	/* We shouldn't get these for libdecor surfaces */
+	assert(output);
 
-	focus = input->keyboard_focus;
-	if (focus->frame) {
-		frame_set_flag(focus->frame, FRAME_FLAG_ACTIVE);
-		if (frame_status(focus->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&focus->base);
-	}
-
+	input->keyboard_focus = output;
 
 	/* XXX: If we get a modifier event immediately before the focus,
 	 *      we should try to keep the same serial. */
@@ -1990,20 +1660,8 @@ input_handle_keyboard_leave(void *data,
 			    struct wl_surface *surface)
 {
 	struct wayland_input *input = data;
-	struct wayland_output *focus;
 
 	notify_keyboard_focus_out(&input->base);
-
-	focus = input->keyboard_focus;
-	if (!focus)
-		return;
-
-	focus->keyboard_count--;
-	if (!focus->keyboard_count && focus->frame) {
-		frame_unset_flag(focus->frame, FRAME_FLAG_ACTIVE);
-		if (frame_status(focus->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&focus->base);
-	}
 
 	input->keyboard_focus = NULL;
 }
@@ -2083,13 +1741,13 @@ input_handle_touch_down(void *data, struct wl_touch *wl_touch,
 {
 	struct wayland_input *input = data;
 	struct wayland_output *output;
-	enum theme_location location;
 	bool first_touch;
-	int32_t fx, fy;
 	struct weston_coord_global pos;
 	double x, y;
 	struct timespec ts;
 	struct weston_touch_event event;
+
+	output = wayland_output_from_surface(surface);
 
 	x = wl_fixed_to_double(fixed_x);
 	y = wl_fixed_to_double(fixed_y);
@@ -2099,34 +1757,15 @@ input_handle_touch_down(void *data, struct wl_touch *wl_touch,
 	first_touch = (input->touch_points == 0);
 	input->touch_points++;
 
-	input->touch_focus = wl_surface_get_user_data(surface);
-	output = input->touch_focus;
-	if (!first_touch && !input->touch_active)
+	input->touch_focus = output;
+	/* Ignore libdecor surfaces - but touch_points accounting must be
+	 * accurate to track releases.
+	 */
+	if (!output)
 		return;
 
-	if (output->frame) {
-		location = frame_touch_down(output->frame, input, id, x, y);
-
-		frame_interior(output->frame, &fx, &fy, NULL, NULL);
-		x -= fx;
-		y -= fy;
-
-		if (frame_status(output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&output->base);
-
-		if (first_touch && (frame_status(output->frame) & FRAME_STATUS_MOVE)) {
-			input->touch_points--;
-			if (output->parent.xdg_toplevel)
-				xdg_toplevel_move(output->parent.xdg_toplevel,
-						  input->parent.seat, serial);
-			frame_status_clear(output->frame,
-					   FRAME_STATUS_MOVE);
-			return;
-		}
-
-		if (first_touch && location != THEME_LOCATION_CLIENT_AREA)
-			return;
-	}
+	if (!first_touch && !input->touch_active)
+		return;
 
 	pos = weston_coord_global_from_output_point(x,y, &output->base);
 
@@ -2153,22 +1792,6 @@ input_handle_touch_up(void *data, struct wl_touch *wl_touch,
 	if (!output)
 		return;
 
-	if (output->frame) {
-		frame_touch_up(output->frame, input, id);
-
-		if (frame_status(output->frame) & FRAME_STATUS_CLOSE) {
-			wayland_output_destroy(&output->base);
-			input->touch_focus = NULL;
-			input->keyboard_focus = NULL;
-			if (wl_list_empty(&input->backend->compositor->output_list))
-				weston_compositor_exit(input->backend->compositor);
-
-			return;
-		}
-		if (frame_status(output->frame) & FRAME_STATUS_REPAINT)
-			weston_output_schedule_repaint(&output->base);
-	}
-
 	weston_touch_event_init(&event, &ts, &input->base, input->touch_device,
 				WL_TOUCH_UP, id, NULL);
 
@@ -2183,7 +1806,6 @@ input_handle_touch_motion(void *data, struct wl_touch *wl_touch,
 {
 	struct wayland_input *input = data;
 	struct wayland_output *output = input->touch_focus;
-	int32_t fx, fy;
 	double x, y;
 	struct weston_coord_global pos;
 	struct timespec ts;
@@ -2195,12 +1817,6 @@ input_handle_touch_motion(void *data, struct wl_touch *wl_touch,
 
 	if (!output || !input->touch_active)
 		return;
-
-	if (output->frame) {
-		frame_interior(output->frame, &fx, &fy, NULL, NULL);
-		x -= fx;
-		y -= fy;
-	}
 
 	pos = weston_coord_global_from_output_point(x, y, &output->base);
 	weston_touch_event_init(&event, &ts, &input->base, input->touch_device,
@@ -2362,11 +1978,6 @@ display_finish_add_seat(void *data, struct wl_callback *wl_callback,
 
 	input_update_capabilities(input, input->caps);
 
-	/* Because this happens one roundtrip after wl_seat is bound,
-	 * wl_compositor will also have been bound by this time. */
-	input->parent.cursor.surface =
-		wl_compositor_create_surface(input->backend->parent.compositor);
-
 	input->vert.axis = WL_POINTER_AXIS_VERTICAL_SCROLL;
 	input->horiz.axis = WL_POINTER_AXIS_HORIZONTAL_SCROLL;
 }
@@ -2437,8 +2048,6 @@ wayland_input_destroy(struct wayland_input *input)
 	}
 	if (input->initial_info_cb)
 		wl_callback_destroy(input->initial_info_cb);
-	if (input->parent.cursor.surface)
-		wl_surface_destroy(input->parent.cursor.surface);
 	if (input->name)
 		free(input->name);
 
@@ -2615,16 +2224,6 @@ wayland_parent_output_destroy(struct wayland_parent_output *output)
 }
 
 static void
-xdg_wm_base_ping(void *data, struct xdg_wm_base *shell, uint32_t serial)
-{
-	xdg_wm_base_pong(shell, serial);
-}
-
-static const struct xdg_wm_base_listener wm_base_listener = {
-	xdg_wm_base_ping,
-};
-
-static void
 registry_handle_global(void *data, struct wl_registry *registry, uint32_t name,
 		       const char *interface, uint32_t version)
 {
@@ -2635,12 +2234,6 @@ registry_handle_global(void *data, struct wl_registry *registry, uint32_t name,
 			wl_registry_bind(registry, name,
 					 &wl_compositor_interface,
 					 MIN(version, 4));
-	} else if (strcmp(interface, "xdg_wm_base") == 0) {
-		b->parent.xdg_wm_base =
-			wl_registry_bind(registry, name,
-					 &xdg_wm_base_interface, 1);
-		xdg_wm_base_add_listener(b->parent.xdg_wm_base,
-					 &wm_base_listener, b);
 	} else if (strcmp(interface, "wl_seat") == 0) {
 		display_start_add_seat(b, name, version);
 	} else if (strcmp(interface, "wl_output") == 0) {
@@ -2681,12 +2274,8 @@ wayland_backend_handle_event(int fd, uint32_t mask, void *data)
 		return 0;
 	}
 
-	if ((mask & WL_EVENT_READABLE) || mask == 0) {
-		struct timespec timeout = {};
-
-		count = wl_display_dispatch_timeout(b->parent.wl_display,
-						    &timeout);
-	}
+	if ((mask & WL_EVENT_READABLE) || mask == 0)
+		count = libdecor_dispatch(b->libdecor, 0);
 
 	if ((mask & WL_EVENT_WRITABLE) || mask == 0)
 		wl_display_flush(b->parent.wl_display);
@@ -2732,19 +2321,13 @@ wayland_destroy(struct weston_backend *backend)
 	wl_list_for_each_safe(input, next_input, &b->pending_input_list, link)
 		wayland_input_destroy(input);
 
+	libdecor_unref(b->libdecor);
+
 	if (b->parent.shm)
 		wl_shm_destroy(b->parent.shm);
 
-	if (b->parent.xdg_wm_base)
-		xdg_wm_base_destroy(b->parent.xdg_wm_base);
-
 	if (b->parent.compositor)
 		wl_compositor_destroy(b->parent.compositor);
-
-	if (b->theme)
-		theme_destroy(b->theme);
-
-	wl_cursor_theme_destroy(b->cursor_theme);
 
 	free(b->formats);
 
@@ -2752,41 +2335,19 @@ wayland_destroy(struct weston_backend *backend)
 	wl_display_flush(b->parent.wl_display);
 	wl_display_disconnect(b->parent.wl_display);
 
-	cleanup_after_cairo();
-
 	free(b);
 }
 
-static const char *left_ptrs[] = {
-	"left_ptr",
-	"default",
-	"top_left_arrow",
-	"left-arrow"
-};
-
 static void
-create_cursor(struct wayland_backend *b,
-	      struct weston_wayland_backend_config *config)
+handle_libdecor_error(struct libdecor *context, enum libdecor_error error,
+		      const char *message)
 {
-	unsigned int i;
-
-	b->cursor_theme = wl_cursor_theme_load(config->cursor_theme,
-					       config->cursor_size,
-					       b->parent.shm);
-	if (!b->cursor_theme) {
-		fprintf(stderr, "could not load cursor theme\n");
-		return;
-	}
-
-	b->cursor = NULL;
-	for (i = 0; !b->cursor && i < ARRAY_LENGTH(left_ptrs); ++i)
-		b->cursor = wl_cursor_theme_get_cursor(b->cursor_theme,
-						       left_ptrs[i]);
-	if (!b->cursor) {
-		fprintf(stderr, "could not load left cursor\n");
-		return;
-	}
+	weston_log("libdecor error (%d): %s\n", error, message);
 }
+
+static struct libdecor_interface libdecor_interface = {
+	.error = handle_libdecor_error,
+};
 
 static void
 fullscreen_binding(struct weston_keyboard *keyboard,
@@ -2802,7 +2363,7 @@ fullscreen_binding(struct weston_keyboard *keyboard,
 	if (!input || !input->output)
 		return;
 
-	if (input->output->frame)
+	if (!input->output->parent.fullscreen)
 		wayland_output_set_fullscreen(input->output, 0, NULL);
 	else
 		wayland_output_set_windowed(input->output);
@@ -2851,7 +2412,12 @@ wayland_backend_create(struct weston_compositor *compositor,
 		goto err_display;
 	}
 
-	create_cursor(b, new_config);
+	b->libdecor = libdecor_new(b->parent.wl_display, &libdecor_interface);
+	if (!b->libdecor) {
+		weston_log("Error: Failed to initialize libdecor\n");
+		goto err_display;
+	}
+	wl_display_roundtrip(b->parent.wl_display);
 
 	b->fullscreen = new_config->fullscreen;
 
@@ -2875,7 +2441,7 @@ wayland_backend_create(struct weston_compositor *compositor,
 			weston_log("Failed to initialize the GL renderer");
 			if (renderer == WESTON_RENDERER_GL) {
 				weston_log_continue("\n");
-				goto err_display;
+				goto err_libdecor;
 			}
 			renderer = WESTON_RENDERER_PIXMAN;
 		}
@@ -2889,7 +2455,7 @@ wayland_backend_create(struct weston_compositor *compositor,
 						    WESTON_RENDERER_PIXMAN,
 						    NULL) < 0) {
 			weston_log("Failed to initialize pixman renderer\n");
-			goto err_display;
+			goto err_libdecor;
 		}
 		break;
 	case WESTON_RENDERER_VULKAN: {
@@ -2902,7 +2468,7 @@ wayland_backend_create(struct weston_compositor *compositor,
 						    WESTON_RENDERER_VULKAN,
 						    &options.base) < 0) {
 			weston_log("Failed to initialize the Vulkan renderer\n");
-			goto err_display;
+			goto err_libdecor;
 		}
 		/* For now Vulkan does not fall back to anything automatically,
 		 * like GL renderer does. */
@@ -2910,7 +2476,7 @@ wayland_backend_create(struct weston_compositor *compositor,
 	}
 	default:
 		weston_log("Unsupported renderer requested\n");
-		goto err_display;
+		goto err_libdecor;
 	}
 
 	b->base.shutdown = wayland_shutdown;
@@ -2931,6 +2497,8 @@ wayland_backend_create(struct weston_compositor *compositor,
 	return b;
 err_renderer:
 	compositor->renderer->destroy(compositor);
+err_libdecor:
+	libdecor_unref(b->libdecor);
 err_display:
 	wl_display_disconnect(b->parent.wl_display);
 err_compositor:
@@ -2943,14 +2511,10 @@ err_compositor:
 static void
 wayland_backend_destroy(struct wayland_backend *b)
 {
+	libdecor_unref(b->libdecor);
 	wl_display_disconnect(b->parent.wl_display);
 
-	if (b->theme)
-		theme_destroy(b->theme);
-	wl_cursor_theme_destroy(b->cursor_theme);
-
 	wl_list_remove(&b->base.link);
-	cleanup_after_cairo();
 	free(b->formats);
 	free(b);
 }
