@@ -54,6 +54,7 @@
 #include "output-capture.h"
 #include "pixel-formats.h"
 #include "color-representation.h"
+#include "weston-trace.h"
 
 #include "shared/fd-util.h"
 #include "shared/helpers.h"
@@ -1422,6 +1423,7 @@ vulkan_renderer_do_capture_tasks(struct vulkan_renderer *vr,
 				 struct weston_output *output,
 				 enum weston_output_capture_source source)
 {
+	WESTON_TRACE_FUNC();
 	struct vulkan_output_state *vo = get_output_state(output);
 	const struct pixel_format_info *pixel_format;
 	struct weston_capture_task *ct;
@@ -1690,6 +1692,7 @@ repaint_region(struct vulkan_renderer *vr,
 	       struct vulkan_renderer_frame *fr,
 	       VkDescriptorSet *descriptor_set)
 {
+	WESTON_TRACE_FUNC(("paint node", pnode));
 	struct vulkan_pipeline *pipeline;
 	VkCommandBuffer cmd_buffer = fr->cmd_buffer;
 	uint32_t nfans;
@@ -1739,6 +1742,7 @@ ensure_surface_buffer_is_ready(struct vulkan_renderer *vr,
 			       struct vulkan_surface_state *vs,
 			       struct vulkan_renderer_frame *fr)
 {
+	WESTON_TRACE_FUNC();
 	struct weston_surface *surface = vs->surface;
 	struct weston_buffer *buffer = vs->buffer_ref.buffer;
 	int acquire_fence_fd;
@@ -1808,6 +1812,7 @@ draw_paint_node(struct weston_paint_node *pnode,
 		pixman_region32_t *damage, /* in global coordinates */
 		struct vulkan_renderer_frame *fr)
 {
+	WESTON_TRACE_FUNC(("paint node", pnode));
 	struct vulkan_renderer *vr = get_renderer(pnode->surface->compositor);
 	struct vulkan_surface_state *vs = get_surface_state(pnode->surface);
 	struct vulkan_buffer_state *vb = vs->buffer;
@@ -1822,17 +1827,24 @@ draw_paint_node(struct weston_paint_node *pnode,
 	struct vulkan_pipeline *pipeline;
 
 	if (vb->pipeline_variant == PIPELINE_VARIANT_NONE &&
-	    !buffer->direct_display)
+	    !buffer->direct_display) {
+		WESTON_TRACE_ANNOTATE(("skipped repaint", "pipeline variant none"));
+		WESTON_TRACE_COMMIT_ANNOTATION("render check");
 		return;
+	}
 
 	pixman_region32_init(&repaint);
 	pixman_region32_intersect(&repaint, &pnode->visible, damage);
 
-	if (!pixman_region32_not_empty(&repaint))
+	if (!pixman_region32_not_empty(&repaint)) {
+		WESTON_TRACE_ANNOTATE(("skipped repaint", "repaint region empty"));
 		goto out;
+	}
 
-	if (!pnode->draw_solid && ensure_surface_buffer_is_ready(vr, vs, fr) < 0)
+	if (!pnode->draw_solid && ensure_surface_buffer_is_ready(vr, vs, fr) < 0) {
+		WESTON_TRACE_ANNOTATE(("skipped repaint", "buffer not ready"));
 		goto out;
+	}
 
 	if (vs->draw_state)
 		vs->draw_state->last_used_frame = vr->frame_seq;
@@ -1840,6 +1852,7 @@ draw_paint_node(struct weston_paint_node *pnode,
 		vb->draw_state->last_used_frame = vr->frame_seq;
 
 	if (!vulkan_pipeline_config_init_for_paint_node(&pconf, pnode)) {
+		WESTON_TRACE_ANNOTATE(("skipped repaint", "pipeline config failure"));
 		goto out;
 	}
 
@@ -1871,6 +1884,13 @@ draw_paint_node(struct weston_paint_node *pnode,
 	       pconf.unicolor, sizeof(pconf.unicolor));
 	memcpy(fs_ubo_map + offsetof(struct fs_ubo, paint_node_alpha),
 	       &pconf.paint_node_alpha, sizeof(pconf.paint_node_alpha));
+
+	WESTON_TRACE_ANNOTATE(("color r", pconf.unicolor[0]),
+			      ("color g", pconf.unicolor[1]),
+			      ("color b", pconf.unicolor[2]),
+			      ("color a", pconf.unicolor[3]),
+			      ("alpha", pconf.paint_node_alpha));
+	WESTON_TRACE_COMMIT_ANNOTATION("pipeline config");
 
 	VkDescriptorSet descriptor_set;
 	create_descriptor_set(vr, fr, &pipeline->descriptor_set_layout,
@@ -1924,6 +1944,7 @@ draw_paint_node(struct weston_paint_node *pnode,
 	pixman_region32_fini(&surface_opaque);
 
 out:
+	WESTON_TRACE_COMMIT_ANNOTATION("render check");
 	pixman_region32_fini(&repaint);
 }
 
@@ -1931,6 +1952,7 @@ static void
 repaint_views(struct weston_output *output, pixman_region32_t *damage,
 	      struct vulkan_renderer_frame *fr)
 {
+	WESTON_TRACE_FUNC();
 	struct weston_paint_node *pnode;
 
 	wl_list_for_each_reverse(pnode, &output->paint_node_z_order_list,
@@ -1964,6 +1986,7 @@ static void
 vulkan_renderer_update_renderbuffers(struct weston_output *output,
 				     pixman_region32_t *damage)
 {
+	WESTON_TRACE_FUNC();
 	struct vulkan_output_state *vo = get_output_state(output);
 	struct vulkan_renderbuffer *rb;
 
@@ -2066,6 +2089,7 @@ static void
 update_buffer_release_fences(struct weston_compositor *compositor,
 			     struct weston_output *output)
 {
+	WESTON_TRACE_FUNC();
 	struct weston_paint_node *pnode;
 
 	wl_list_for_each_reverse(pnode, &output->paint_node_z_order_list,
@@ -2138,6 +2162,7 @@ draw_output_border_texture(struct vulkan_renderer *vr,
 			   VkCommandBuffer cmd_buffer,
 			   struct vulkan_renderer_frame *fr)
 {
+	WESTON_TRACE_FUNC();
 	struct vulkan_border_image *border = &vo->borders[side];
 	struct vulkan_pipeline *pipeline;
 
@@ -2172,6 +2197,13 @@ draw_output_border_texture(struct vulkan_renderer *vr,
 	memcpy(fs_ubo_map + offsetof(struct fs_ubo, paint_node_alpha),
 	       &pconf->paint_node_alpha, sizeof(pconf->paint_node_alpha));
 
+	WESTON_TRACE_ANNOTATE(("color r", pconf->unicolor[0]),
+			      ("color g", pconf->unicolor[1]),
+			      ("color b", pconf->unicolor[2]),
+			      ("color a", pconf->unicolor[3]),
+			      ("alpha", pconf->paint_node_alpha));
+	WESTON_TRACE_COMMIT_ANNOTATION("pipeline config");
+
 	VkDescriptorSet descriptor_set;
 	create_descriptor_set(vr, fr, &pipeline->descriptor_set_layout,
 			      vs_ubo_buffer, vs_ubo_offset,
@@ -2198,6 +2230,7 @@ draw_output_borders(struct weston_output *output,
 		    VkCommandBuffer cmd_buffer,
 		    struct vulkan_renderer_frame *fr)
 {
+	WESTON_TRACE_FUNC();
 	struct vulkan_output_state *vo = get_output_state(output);
 	struct vulkan_renderer *vr = get_renderer(output->compositor);
 	const struct weston_size *fb_size = &vo->fb_size;
@@ -2332,6 +2365,7 @@ pixman_region_to_present_region(struct weston_output *output,
 				uint32_t *nrects,
 				VkRectLayerKHR **rects)
 {
+	WESTON_TRACE_FUNC();
 	struct vulkan_output_state *vo = get_output_state(output);
 	pixman_region32_t transformed;
 
@@ -2484,6 +2518,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 			       pixman_region32_t *output_damage,
 			       weston_renderbuffer_t renderbuffer)
 {
+	WESTON_TRACE_FUNC();
 	struct weston_compositor *compositor = output->compositor;
 	struct vulkan_output_state *vo = get_output_state(output);
 	struct vulkan_renderer *vr = get_renderer(compositor);
@@ -2614,6 +2649,11 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 
 	VkRect2D scissor;
 	pixman_region_to_scissor(output, &rb->damage, rb->border_status, &scissor);
+	WESTON_TRACE_ANNOTATE(("x", scissor.offset.x),
+			      ("y", scissor.offset.y),
+			      ("width", scissor.extent.width),
+			      ("height", scissor.extent.height));
+	WESTON_TRACE_COMMIT_ANNOTATION("vkCmdSetScissor");
 	vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
 
 	repaint_views(output, &rb->damage, fr);
