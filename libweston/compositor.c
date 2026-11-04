@@ -109,6 +109,31 @@
 
 #define DEFAULT_REPAINT_WINDOW 7 /* milliseconds */
 
+#if HAVE_WL_SHM_BUFFER_REF
+static struct wl_shm_buffer *
+weston_shm_buffer_ref(struct wl_shm_buffer *buffer)
+{
+	return wl_shm_buffer_ref(buffer);
+}
+
+static void
+weston_shm_buffer_unref(struct wl_shm_buffer *buffer)
+{
+	wl_shm_buffer_unref(buffer);
+}
+#else
+static struct wl_shm_buffer *
+weston_shm_buffer_ref(struct wl_shm_buffer *buffer)
+{
+	return buffer;
+}
+
+static void
+weston_shm_buffer_unref(struct wl_shm_buffer *buffer)
+{
+}
+#endif
+
 static void
 weston_output_transform_scale_init(struct weston_output *output,
 				   uint32_t transform, uint32_t scale);
@@ -3332,8 +3357,18 @@ weston_buffer_destroy(struct weston_buffer *buffer)
 	assert(buffer->passive_count == 0);
 
 	wl_signal_emit_mutable(&buffer->destroy_signal, buffer);
-	if (buffer->type == WESTON_BUFFER_DMABUF)
+
+	switch (buffer->type) {
+	case WESTON_BUFFER_SHM:
+		weston_shm_buffer_unref(buffer->shm_buffer);
+		break;
+	case WESTON_BUFFER_DMABUF:
 		linux_dmabuf_buffer_unref(buffer->dmabuf);
+		break;
+	case WESTON_BUFFER_SOLID:
+		break;
+	}
+
 	free(buffer->format_modifier_name);
 	free(buffer);
 }
@@ -3348,18 +3383,17 @@ weston_buffer_destroy_handler(struct wl_listener *listener, void *data)
 		container_of(listener, struct weston_buffer, destroy_listener);
 
 	buffer->resource = NULL;
-	/* wayland-server will destroy the SHM/dmabuf/legacy wl_buffer after we
-	 * return. */
-	switch (buffer->type) {
-	case WESTON_BUFFER_SHM:
+
+#if !HAVE_WL_SHM_BUFFER_REF
+	/* Since our ref counting operations are no-ops, wayland-server
+	 * will destroy the SHM wl_buffer after we return.
+	 *
+	 * As soon as we can depend on a libwayland > 1.24.0 everywhere,
+	 * remove this fallback code.
+	 */
+	if (buffer->type == WESTON_BUFFER_SHM)
 		buffer->shm_buffer = NULL;
-		break;
-	case WESTON_BUFFER_DMABUF:
-		/* weston_buffer holds its own reference on the dmabuf. */
-		break;
-	case WESTON_BUFFER_SOLID:
-		break;
-	}
+#endif
 
 	if (buffer->busy_count + buffer->passive_count > 0)
 		return;
@@ -3395,7 +3429,7 @@ weston_buffer_from_resource(struct weston_compositor *ec,
 
 	if ((shm = wl_shm_buffer_get(buffer->resource))) {
 		buffer->type = WESTON_BUFFER_SHM;
-		buffer->shm_buffer = shm;
+		buffer->shm_buffer = weston_shm_buffer_ref(shm);
 		buffer->width = wl_shm_buffer_get_width(shm);
 		buffer->height = wl_shm_buffer_get_height(shm);
 		buffer->stride = wl_shm_buffer_get_stride(shm);
