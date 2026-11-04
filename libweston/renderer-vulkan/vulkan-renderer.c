@@ -4433,6 +4433,8 @@ vulkan_renderer_destroy(struct weston_compositor *ec)
 
 	weston_drm_format_array_fini(&vr->supported_formats);
 
+	weston_log_scope_destroy(vr->extensions_scope);
+
 	free(vr);
 	ec->renderer = NULL;
 }
@@ -4870,6 +4872,24 @@ vulkan_extensions_add(const struct vulkan_extension_table *table,
 	*flags_out |= flags;
 }
 
+static void
+vulkan_renderer_log_extensions(struct vulkan_renderer *vr,
+			       const char *title,
+			       const VkExtensionProperties *avail,
+			       uint32_t avail_num)
+{
+	if (!weston_log_scope_is_enabled(vr->extensions_scope))
+		return;
+
+	weston_log_scope_printf(vr->extensions_scope, "%s:\n", title);
+	for (uint32_t i = 0; i < avail_num; i++) {
+		weston_log_scope_printf(vr->extensions_scope,
+					"  %s (spec version %u)\n",
+					avail[i].extensionName,
+					avail[i].specVersion);
+	}
+}
+
 #if defined(BUILD_WAYLAND_COMPOSITOR) || defined(BUILD_X11_COMPOSITOR)
 static void
 load_instance_proc(struct vulkan_renderer *vr, const char *func, void *proc_ptr)
@@ -4922,6 +4942,9 @@ vulkan_renderer_create_instance(struct vulkan_renderer *vr)
 	vulkan_extensions_add(vulkan_inst_ext_table, ARRAY_LENGTH(vulkan_inst_ext_table),
 			      avail_inst_extns, num_avail_inst_extns,
 			      &vr->inst_extensions);
+
+	vulkan_renderer_log_extensions(vr, "Vulkan instance extensions",
+				       avail_inst_extns, num_avail_inst_extns);
 
 	const char **inst_extns = xmalloc(num_avail_inst_extns * sizeof(*inst_extns));
 
@@ -5016,6 +5039,9 @@ vulkan_renderer_create_device(struct vulkan_renderer *vr)
 	vulkan_extensions_add(vulkan_device_ext_table, ARRAY_LENGTH(vulkan_device_ext_table),
 			      avail_device_extns, num_avail_device_extns,
 			      &vr->device_extensions);
+
+	vulkan_renderer_log_extensions(vr, "Vulkan device extensions",
+				       avail_device_extns, num_avail_device_extns);
 
 	const char **device_extns = xmalloc(num_avail_device_extns * sizeof(*device_extns));
 
@@ -5146,6 +5172,9 @@ vulkan_renderer_display_create(struct weston_compositor *ec,
 	wl_signal_init(&vr->destroy_signal);
 	wl_list_init(&vr->deferred_surface_destroy_list);
 	wl_list_init(&vr->deferred_buffer_destroy_list);
+
+	vr->extensions_scope = weston_compositor_add_log_scope(ec, "vulkan-renderer-ext",
+		"Print Vulkan renderer extensions\n", NULL, NULL, vr);
 
 	vulkan_renderer_create_instance(vr);
 

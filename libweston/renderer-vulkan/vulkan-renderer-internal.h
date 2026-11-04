@@ -166,6 +166,9 @@ struct vulkan_renderer {
 	struct weston_renderer base;
 	struct weston_compositor *compositor;
 
+	/* Log scopes */
+	struct weston_log_scope *extensions_scope;
+
 	uint64_t inst_extensions;
 	VkInstance inst;
 
