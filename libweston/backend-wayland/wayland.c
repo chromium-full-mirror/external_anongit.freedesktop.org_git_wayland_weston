@@ -2681,19 +2681,15 @@ wayland_backend_handle_event(int fd, uint32_t mask, void *data)
 		return 0;
 	}
 
-	if (mask & WL_EVENT_READABLE) {
+	if ((mask & WL_EVENT_READABLE) || mask == 0) {
 		struct timespec timeout = {};
 
 		count = wl_display_dispatch_timeout(b->parent.wl_display,
 						    &timeout);
 	}
-	if (mask & WL_EVENT_WRITABLE)
-		wl_display_flush(b->parent.wl_display);
 
-	if (mask == 0) {
-		count = wl_display_dispatch_pending(b->parent.wl_display);
+	if ((mask & WL_EVENT_WRITABLE) || mask == 0)
 		wl_display_flush(b->parent.wl_display);
-	}
 
 	if (count < 0) {
 		weston_compositor_exit(b->compositor);
