@@ -168,6 +168,7 @@ struct vulkan_renderer {
 
 	/* Log scopes */
 	struct weston_log_scope *extensions_scope;
+	struct weston_log_scope *paint_node_scope;
 
 	uint64_t inst_extensions;
 	VkInstance inst;

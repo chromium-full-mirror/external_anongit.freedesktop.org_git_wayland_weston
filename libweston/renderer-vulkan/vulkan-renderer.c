@@ -1840,10 +1840,13 @@ draw_paint_node(struct weston_paint_node *pnode,
 	struct vulkan_pipeline_config pconf;
 	struct vulkan_pipeline *pipeline;
 
+	weston_paint_node_log_start(pnode, vr->paint_node_scope);
+
 	if (vb->pipeline_variant == PIPELINE_VARIANT_NONE &&
 	    !buffer->direct_display) {
 		WESTON_TRACE_ANNOTATE(("skipped repaint", "pipeline variant none"));
 		WESTON_TRACE_COMMIT_ANNOTATION("render check");
+		weston_log_scope_printf(vr->paint_node_scope, "\t\tskipped repaint: pipeline variant none\n");
 		return;
 	}
 
@@ -1852,11 +1855,15 @@ draw_paint_node(struct weston_paint_node *pnode,
 
 	if (!pixman_region32_not_empty(&repaint)) {
 		WESTON_TRACE_ANNOTATE(("skipped repaint", "repaint region empty"));
+		weston_log_scope_printf(vr->paint_node_scope, "\t\tskipped repaint: repaint region empty\n");
 		goto out;
 	}
 
+	weston_paint_node_log_region(pnode, vr->paint_node_scope, "repaint region", &repaint);
+
 	if (!pnode->draw_solid && ensure_surface_buffer_is_ready(vr, vs, fr) < 0) {
 		WESTON_TRACE_ANNOTATE(("skipped repaint", "buffer not ready"));
+		weston_log_scope_printf(vr->paint_node_scope, "\t\tskipped repaint: buffer not ready\n");
 		goto out;
 	}
 
@@ -1867,6 +1874,7 @@ draw_paint_node(struct weston_paint_node *pnode,
 
 	if (!vulkan_pipeline_config_init_for_paint_node(&pconf, pnode)) {
 		WESTON_TRACE_ANNOTATE(("skipped repaint", "pipeline config failure"));
+		weston_log_scope_printf(vr->paint_node_scope, "\t\tskipped repaint: pipeline config failure\n");
 		goto out;
 	}
 
@@ -1906,6 +1914,13 @@ draw_paint_node(struct weston_paint_node *pnode,
 			      ("alpha", pconf.paint_node_alpha));
 	WESTON_TRACE_COMMIT_ANNOTATION("pipeline config");
 
+	weston_log_scope_printf(vr->paint_node_scope,
+				"\t\tcolor: r: %.2f, g: %.2f, b: %.2f, a: %.2f\n",
+				pconf.unicolor[0], pconf.unicolor[1],
+				pconf.unicolor[2], pconf.unicolor[3]);
+	weston_log_scope_printf(vr->paint_node_scope, "\t\talpha: %.2f\n",
+				pconf.paint_node_alpha);
+
 	VkDescriptorSet descriptor_set;
 	create_descriptor_set(vr, fr, &pipeline->descriptor_set_layout,
 			      vs_ubo_buffer, vs_ubo_offset,
@@ -1944,12 +1959,14 @@ draw_paint_node(struct weston_paint_node *pnode,
 
 		alt.req.blend = (pnode->alpha < 1.0);
 
+		weston_paint_node_log_region(pnode, vr->paint_node_scope, "opaque region", &surface_opaque);
 		repaint_region(vr, pnode, &repaint, &surface_opaque, &alt, fr, &descriptor_set);
 		vs->used_in_output_repaint = true;
 	}
 
 	pconf.req.blend = true;
 	if (pixman_region32_not_empty(&surface_blend)) {
+		weston_paint_node_log_region(pnode, vr->paint_node_scope, "blended region", &surface_blend);
 		repaint_region(vr, pnode, &repaint, &surface_blend, &pconf, fr, &descriptor_set);
 		vs->used_in_output_repaint = true;
 	}
@@ -2739,6 +2756,15 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 			      ("height", scissor.extent.height));
 	WESTON_TRACE_COMMIT_ANNOTATION("vkCmdSetScissor");
 	vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
+
+	if (weston_log_scope_is_enabled(vr->paint_node_scope)) {
+		struct timespec now;
+
+		weston_compositor_read_presentation_clock(compositor, &now);
+		weston_log_scope_printf(vr->paint_node_scope,
+					"Repainted views @ %" PRId64 ".%09ld:\n",
+					(int64_t) now.tv_sec, now.tv_nsec);
+	}
 
 	repaint_views(output, &rb->damage, fr);
 
@@ -4434,6 +4460,7 @@ vulkan_renderer_destroy(struct weston_compositor *ec)
 	weston_drm_format_array_fini(&vr->supported_formats);
 
 	weston_log_scope_destroy(vr->extensions_scope);
+	weston_log_scope_destroy(vr->paint_node_scope);
 
 	free(vr);
 	ec->renderer = NULL;
@@ -5175,6 +5202,8 @@ vulkan_renderer_display_create(struct weston_compositor *ec,
 
 	vr->extensions_scope = weston_compositor_add_log_scope(ec, "vulkan-renderer-ext",
 		"Print Vulkan renderer extensions\n", NULL, NULL, vr);
+	vr->paint_node_scope = weston_compositor_add_log_scope(ec, "vulkan-renderer-paint-nodes",
+		"Print Vulkan renderer debug information about paint nodes\n", NULL, NULL, vr);
 
 	vulkan_renderer_create_instance(vr);
 
