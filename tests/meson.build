@@ -208,6 +208,12 @@ tests = [
 	},
 ]
 
+if has_wl_shm_buffer_ref
+	tests += {
+		'name': 'buffer-destroy',
+	}
+endif
+
 if has_compositor_v7
 	tests += {
 		'name': 'surface-release',
