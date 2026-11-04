@@ -39,6 +39,7 @@
 #include "shared/helpers.h"
 #include "libweston/libweston.h"
 #include "libweston/libweston-internal.h"
+#include "libweston/weston-log.h"
 
 #if defined(BUILD_WAYLAND_COMPOSITOR)
 #define VK_USE_PLATFORM_WAYLAND_KHR
@@ -101,6 +102,24 @@ enum vulkan_pipeline_texture_variant {
 	PIPELINE_VARIANT_EXTERNAL = 4,
 };
 
+static inline const char *
+vulkan_pipeline_texture_variant_to_string(enum vulkan_pipeline_texture_variant variant)
+{
+	switch (variant) {
+	case PIPELINE_VARIANT_NONE:
+		return "none";
+	case PIPELINE_VARIANT_RGBA:
+		return "rgba";
+	case PIPELINE_VARIANT_RGBX:
+		return "rgbx";
+	case PIPELINE_VARIANT_SOLID:
+		return "solid";
+	case PIPELINE_VARIANT_EXTERNAL:
+		return "external";
+	}
+	return "???";
+}
+
 struct vulkan_pipeline_requirements
 {
 	unsigned texcoord_input:1; /* enum vulkan_shader_texcoord_input */
@@ -138,6 +157,18 @@ enum vulkan_shader_texcoord_input {
 	SHADER_TEXCOORD_INPUT_SURFACE,
 };
 
+static inline const char *
+vulkan_shader_texcoord_input_to_string(enum vulkan_shader_texcoord_input texcoord_input)
+{
+	switch (texcoord_input) {
+	case SHADER_TEXCOORD_INPUT_ATTRIB:
+		return "attrib";
+	case SHADER_TEXCOORD_INPUT_SURFACE:
+		return "surface";
+	}
+	return "???";
+}
+
 struct vulkan_pipeline {
 	struct vulkan_pipeline_requirements key;
 
@@ -169,6 +200,7 @@ struct vulkan_renderer {
 	/* Log scopes */
 	struct weston_log_scope *extensions_scope;
 	struct weston_log_scope *paint_node_scope;
+	struct weston_log_scope *pipeline_scope;
 
 	uint64_t inst_extensions;
 	VkInstance inst;
@@ -318,6 +350,10 @@ vulkan_renderer_pipeline_list_destroy(struct vulkan_renderer *vr);
 struct vulkan_pipeline *
 vulkan_renderer_get_pipeline(struct vulkan_renderer *vr,
 			     const struct vulkan_pipeline_requirements *reqs);
+
+void
+vulkan_pipeline_scope_new_subscription(struct weston_log_subscription *subs,
+				       void *data);
 
 bool
 vulkan_renderer_query_dmabuf_format(struct vulkan_renderer *vr,

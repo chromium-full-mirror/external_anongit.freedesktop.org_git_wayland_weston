@@ -36,6 +36,7 @@
 #include <vulkan/vulkan.h>
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "vulkan-renderer.h"
@@ -334,11 +335,39 @@ create_descriptor_set_layout(struct vulkan_renderer *vr, struct vulkan_pipeline 
 	check_vk_success(result, "vkCreateDescriptorSetLayout");
 }
 
+static char *
+create_pipeline_description_string(const struct vulkan_pipeline_requirements *req)
+{
+	int size;
+	char *str;
+
+	size = asprintf(&str, "%s tc, %s tex, %cpremult_in %cblend %cgreen_tint %cimmutable_sampler",
+			vulkan_shader_texcoord_input_to_string(req->texcoord_input),
+			vulkan_pipeline_texture_variant_to_string(req->variant),
+			req->input_is_premult ? '+' : '-',
+			req->blend ? '+' : '-',
+			req->green_tint ? '+' : '-',
+			req->has_immutable_sampler ? '+' : '-');
+
+	if (size < 0)
+		return NULL;
+
+	return str;
+}
+
 static struct vulkan_pipeline *
 vulkan_pipeline_create(struct vulkan_renderer *vr,
 		 const struct vulkan_pipeline_requirements *reqs)
 {
 	struct vulkan_pipeline *pipeline = NULL;
+
+	if (weston_log_scope_is_enabled(vr->pipeline_scope)) {
+		char *desc = create_pipeline_description_string(reqs);
+
+		weston_log_scope_printf(vr->pipeline_scope,
+					"Creating pipeline for: %s\n", desc);
+		free(desc);
+	}
 
 	pipeline = zalloc(sizeof *pipeline);
 	if (!pipeline) {
@@ -363,6 +392,14 @@ vulkan_pipeline_create(struct vulkan_renderer *vr,
 void
 vulkan_pipeline_destroy(struct vulkan_renderer *vr, struct vulkan_pipeline *pipeline)
 {
+	if (weston_log_scope_is_enabled(vr->pipeline_scope)) {
+		char *desc = create_pipeline_description_string(&pipeline->key);
+
+		weston_log_scope_printf(vr->pipeline_scope,
+					"Destroying pipeline for: %s\n", desc);
+		free(desc);
+	}
+
 	vkDestroyPipelineLayout(vr->dev, pipeline->pipeline_layout, NULL);
 	vkDestroyPipeline(vr->dev, pipeline->pipeline, NULL);
 	vkDestroyDescriptorSetLayout(vr->dev, pipeline->descriptor_set_layout, NULL);
@@ -402,5 +439,28 @@ vulkan_renderer_get_pipeline(struct vulkan_renderer *vr,
 		return pipeline;
 
 	return NULL;
+}
+
+void
+vulkan_pipeline_scope_new_subscription(struct weston_log_subscription *subs,
+				       void *data)
+{
+	struct vulkan_renderer *vr = data;
+	struct vulkan_pipeline *pipeline;
+	int count = 0;
+	char *desc;
+
+	weston_log_subscription_printf(subs,
+		"Cached Vulkan pipelines:\n    pipeline: description\n");
+	wl_list_for_each(pipeline, &vr->pipeline_list, link) {
+		count++;
+		desc = create_pipeline_description_string(&pipeline->key);
+		weston_log_subscription_printf(subs,
+					       "0x%lx: %s\n",
+					       (uint64_t) pipeline->pipeline,
+					       desc);
+		free(desc);
+	}
+	weston_log_subscription_printf(subs, "Total: %d pipelines.\n", count);
 }
 

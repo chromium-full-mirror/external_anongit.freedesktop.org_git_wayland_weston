@@ -4461,6 +4461,7 @@ vulkan_renderer_destroy(struct weston_compositor *ec)
 
 	weston_log_scope_destroy(vr->extensions_scope);
 	weston_log_scope_destroy(vr->paint_node_scope);
+	weston_log_scope_destroy(vr->pipeline_scope);
 
 	free(vr);
 	ec->renderer = NULL;
@@ -5204,6 +5205,9 @@ vulkan_renderer_display_create(struct weston_compositor *ec,
 		"Print Vulkan renderer extensions\n", NULL, NULL, vr);
 	vr->paint_node_scope = weston_compositor_add_log_scope(ec, "vulkan-renderer-paint-nodes",
 		"Print Vulkan renderer debug information about paint nodes\n", NULL, NULL, vr);
+	vr->pipeline_scope = weston_compositor_add_log_scope(ec, "vulkan-pipeline-generator",
+		"Vulkan renderer pipeline compilation and cache.\n",
+		vulkan_pipeline_scope_new_subscription, NULL, vr);
 
 	vulkan_renderer_create_instance(vr);
 
