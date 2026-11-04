@@ -69,6 +69,7 @@ apt-get -y --no-install-recommends install \
 	libcairo2-dev \
 	libcolord-dev \
 	libdbus-1-dev \
+	libdecor-0-dev \
 	libegl1-mesa-dev \
 	libelf-dev \
 	libevdev-dev \
