@@ -164,7 +164,7 @@ Timeline points
 A special log scope is the 'timeline' scope which, together with
 `wesgr <https://github.com/ppaalanen/wesgr>`_ tool, helps diagnose latency issues.
 Timeline points write to this 'timeline' scope in different parts of the
-compositor, including the GL renderer.
+compositor, including the GL and Vulkan renderers.
 
 As with all other scopes this scope is available over the debug protocol, or by
 using the others :ref:`subscribers`. By far the easiest way to get data out

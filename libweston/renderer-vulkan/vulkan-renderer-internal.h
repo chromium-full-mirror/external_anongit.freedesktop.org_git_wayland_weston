@@ -211,6 +211,10 @@ struct vulkan_renderer {
 	PFN_vkCreateSamplerYcbcrConversionKHR create_sampler_ycbcr_conversion;
 	PFN_vkDestroySamplerYcbcrConversionKHR destroy_sampler_ycbcr_conversion;
 
+	/* GPU timeline support */
+	bool timeline_support;
+	uint64_t timestamp_mask;
+
 	/* Debug modes. */
 	struct weston_binding *debug_mode_binding;
 	int debug_mode;

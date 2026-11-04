@@ -43,6 +43,7 @@
 #include <gbm.h>
 
 #include "linux-sync-file.h"
+#include "timeline.h"
 
 #include <vulkan/vulkan.h>
 #include "vulkan-renderer.h"
@@ -60,6 +61,7 @@
 #include "shared/helpers.h"
 #include "shared/platform.h"
 #include "shared/string-helpers.h"
+#include "shared/timespec-util.h"
 #include "shared/weston-assert.h"
 #include "shared/weston-drm-fourcc.h"
 #include "shared/xalloc.h"
@@ -152,6 +154,12 @@ struct vulkan_renderer_frame {
 	struct vulkan_buffer_pool vertex_pool;
 	struct vulkan_buffer_pool ubo_pool;
 	struct wl_list dspool_list;
+
+	/* GPU timeline instrumentation */
+	VkQueryPool timestamp_query_pool;
+	VkSemaphore timestamp_semaphore;
+	bool timestamps_pending;
+	int timestamp_sync_fd;
 };
 
 enum vulkan_output_type {
@@ -724,6 +732,12 @@ vulkan_renderer_output_destroy(struct weston_output *output)
 		vkDestroyFence(vr->dev, fr->fence, NULL);
 		vkDestroySemaphore(vr->dev, fr->image_acquired, NULL);
 		vkFreeCommandBuffers(vr->dev, vr->cmd_pool, 1, &fr->cmd_buffer);
+
+		if (vr->timeline_support) {
+			vkDestroyQueryPool(vr->dev, fr->timestamp_query_pool, NULL);
+			vkDestroySemaphore(vr->dev, fr->timestamp_semaphore, NULL);
+		}
+		fd_clear(&fr->timestamp_sync_fd);
 
 		struct vulkan_renderer_frame_acquire_fence *acquire_fence, *ftmp;
 		wl_list_for_each_safe(acquire_fence, ftmp, &fr->acquire_fence_list, link) {
@@ -2514,6 +2528,66 @@ vulkan_renderer_recreate_swapchain(struct weston_output *output,
 }
 
 static void
+vulkan_renderer_read_gpu_timeline(struct vulkan_renderer *vr,
+				  struct weston_output *output,
+				  struct vulkan_renderer_frame *fr)
+{
+	struct weston_compositor *compositor = output->compositor;
+	uint64_t timestamps[2];
+	VkResult result;
+
+	if (!fr->timestamps_pending)
+		return;
+
+	result = vkGetQueryPoolResults(vr->dev, fr->timestamp_query_pool, 0, 2,
+				       sizeof(timestamps), timestamps, sizeof(timestamps[0]),
+				       VK_QUERY_RESULT_64_BIT);
+	timestamps[0] &= vr->timestamp_mask;
+	timestamps[1] &= vr->timestamp_mask;
+
+	if (result == VK_SUCCESS && fr->timestamp_sync_fd >= 0) {
+		struct timespec end;
+
+		if (weston_linux_sync_file_read_timestamp(fr->timestamp_sync_fd, &end) == 0) {
+			/* Values cannot be assumed to be 64-bit long, mask
+			 * after subtraction to account for underflow */
+			uint64_t ticks = (timestamps[1] - timestamps[0]) & vr->timestamp_mask;
+			int64_t elapsed = (int64_t)(ticks * (double)vr->phys_dev_props.limits.timestampPeriod);
+			struct timespec begin;
+
+			timespec_add_nsec(&begin, &end, -elapsed);
+
+			TL_POINT(compositor, TLP_RENDERER_GPU_BEGIN,
+				 TLP_GPU(&begin), TLP_OUTPUT(output), TLP_END);
+			TL_POINT(compositor, TLP_RENDERER_GPU_END,
+				 TLP_GPU(&end), TLP_OUTPUT(output), TLP_END);
+		}
+	}
+
+	fd_clear(&fr->timestamp_sync_fd);
+	fr->timestamps_pending = false;
+}
+
+static int
+vulkan_renderer_export_semaphore_fd(struct vulkan_renderer *vr, VkSemaphore semaphore)
+{
+	assert(vulkan_device_has(vr, EXTENSION_KHR_EXTERNAL_SEMAPHORE_FD));
+
+	int fd;
+	const VkSemaphoreGetFdInfoKHR semaphore_fd_info = {
+		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+		.semaphore = semaphore,
+		.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+	};
+	VkResult result = vr->get_semaphore_fd(vr->dev, &semaphore_fd_info, &fd);
+	check_vk_success(result, "vkGetSemaphoreFdKHR");
+
+	assert(fd >= 0);
+
+	return fd;
+}
+
+static void
 vulkan_renderer_repaint_output(struct weston_output *output,
 			       pixman_region32_t *output_damage,
 			       weston_renderbuffer_t renderbuffer)
@@ -2533,9 +2607,13 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 
 	struct vulkan_renderer_frame *fr = &vo->frames[vo->frame_index];
 
+	bool gpu_timeline = vr->timeline_support && weston_timeline_profiling(compositor->timeline);
+
 	assert(vo->frame_index < vo->num_frames);
 	vkWaitForFences(vr->dev, 1, &vo->frames[vo->frame_index].fence, VK_TRUE, UINT64_MAX);
 	vkResetFences(vr->dev, 1, &vo->frames[vo->frame_index].fence);
+
+	vulkan_renderer_read_gpu_timeline(vr, output, fr);
 
 	/* Destroy objects that were deferred while previously
 	 * submitted frames might still have been in-flight.
@@ -2614,6 +2692,12 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	result = vkBeginCommandBuffer(cmd_buffer, &begin_info);
 	check_vk_success(result, "vkBeginCommandBuffer");
 
+	if (gpu_timeline) {
+		vkCmdResetQueryPool(cmd_buffer, fr->timestamp_query_pool, 0, 2);
+		vkCmdWriteTimestamp(cmd_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+				    fr->timestamp_query_pool, 0);
+	}
+
 	if (rb->dmabuf) {
 		// Transfer ownership of the dmabuf to Vulkan
 		assert(vulkan_device_has(vr, EXTENSION_EXT_QUEUE_FAMILY_FOREIGN));
@@ -2674,6 +2758,12 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 					vr->queue_family, VK_QUEUE_FAMILY_FOREIGN_EXT);
 	}
 
+	if (gpu_timeline) {
+		vkCmdWriteTimestamp(cmd_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+				    fr->timestamp_query_pool, 1);
+		fr->timestamps_pending = true;
+	}
+
 	result = vkEndCommandBuffer(cmd_buffer);
 	check_vk_success(result, "vkEndCommandBuffer");
 
@@ -2700,15 +2790,26 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 		.pCommandBuffers = &cmd_buffer,
 	};
 
-	/* Either use this semaphore for the swapchain present,
+	VkSemaphore signal_semaphores[2];
+	uint32_t signal_count = 0;
+
+	/* im->render_done is used either for the swapchain present
 	 * or to export for render_fence_fd */
-	if (vo->output_type == VULKAN_OUTPUT_SWAPCHAIN || vr->semaphore_import_export) {
-		submit_info.signalSemaphoreCount = 1;
-		submit_info.pSignalSemaphores = &im->render_done;
-	}
+	if (vo->output_type == VULKAN_OUTPUT_SWAPCHAIN || vr->semaphore_import_export)
+		signal_semaphores[signal_count++] = im->render_done;
+	if (gpu_timeline)
+		signal_semaphores[signal_count++] = fr->timestamp_semaphore;
+
+	submit_info.signalSemaphoreCount = signal_count;
+	submit_info.pSignalSemaphores = signal_count ? signal_semaphores : NULL;
 
 	result = vkQueueSubmit(vr->queue, 1, &submit_info, fr->fence);
 	check_vk_success(result, "vkQueueSubmit");
+
+	if (gpu_timeline) {
+		int fd = vulkan_renderer_export_semaphore_fd(vr, fr->timestamp_semaphore);
+		fd_update(&fr->timestamp_sync_fd, fd);
+	}
 
 	vulkan_renderer_do_capture_tasks(vr, im->image, expected_layout, output,
 					 WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER);
@@ -2780,17 +2881,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 			abort();
 		}
 	} else if (vr->semaphore_import_export) {
-		assert(vulkan_device_has(vr, EXTENSION_KHR_EXTERNAL_SEMAPHORE_FD));
-
-		int fd;
-		const VkSemaphoreGetFdInfoKHR semaphore_fd_info = {
-			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
-			.semaphore = im->render_done,
-			.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-		};
-		result = vr->get_semaphore_fd(vr->dev, &semaphore_fd_info, &fd);
-		check_vk_success(result, "vkGetSemaphoreFdKHR");
-
+		int fd = vulkan_renderer_export_semaphore_fd(vr, im->render_done);
 		fd_update(&vo->render_fence_fd, fd);
 	}
 
@@ -4150,6 +4241,31 @@ vulkan_renderer_create_output_frames(struct weston_output *output,
 		wl_list_init(&fr->ubo_pool.entry_list);
 		fr->ubo_pool.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
 		wl_list_init(&fr->acquire_fence_list);
+
+		if (vr->timeline_support) {
+			const VkQueryPoolCreateInfo query_pool_info = {
+				.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+				.queryType = VK_QUERY_TYPE_TIMESTAMP,
+				.queryCount = 2,
+			};
+			result = vkCreateQueryPool(vr->dev, &query_pool_info,
+						   NULL, &fr->timestamp_query_pool);
+			check_vk_success(result, "vkCreateQueryPool");
+
+			VkSemaphoreCreateInfo timestamp_semaphore_info = {
+				.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+			};
+			VkExportSemaphoreCreateInfo export_info = {
+				.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+				.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+			};
+			pnext(&timestamp_semaphore_info, &export_info);
+			result = vkCreateSemaphore(vr->dev, &timestamp_semaphore_info,
+						   NULL, &fr->timestamp_semaphore);
+			check_vk_success(result, "vkCreateSemaphore timestamp_semaphore");
+		}
+		fr->timestamps_pending = false;
+		fr->timestamp_sync_fd = -1;
 	}
 
 	return 0;
@@ -4422,6 +4538,9 @@ vulkan_renderer_choose_queue_family(struct vulkan_renderer *vr)
 	}
 
 	vr->queue_family = family_idx;
+
+	uint32_t timestamp_valid_bits = props[family_idx].timestampValidBits;
+	vr->timestamp_mask = timestamp_valid_bits >= 64 ? UINT64_MAX : (1ULL << timestamp_valid_bits) - 1;
 
 	free(props);
 }
@@ -4982,6 +5101,8 @@ vulkan_renderer_create_device(struct vulkan_renderer *vr)
 		weston_log("VkSemaphore is not importable\n");
 
 	vr->semaphore_import_export = exportable_semaphore && importable_semaphore;
+
+	vr->timeline_support = exportable_semaphore && (vr->timestamp_mask > 0);
 
 	vulkan_renderer_setup_device_extensions(vr);
 
