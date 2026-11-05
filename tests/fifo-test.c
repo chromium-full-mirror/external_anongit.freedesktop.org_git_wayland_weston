@@ -687,6 +687,69 @@ fifo_when_occlusion_changes(struct wet_testsuite_data *suite_data)
 	return RESULT_OK;
 }
 
+/* Ensure that a stale timestamp is immediately cleared even if
+ * there are other constraints.
+ */
+static enum test_result_code
+fifo_with_stale_ct(struct wet_testsuite_data *suite_data)
+{
+	struct client *client;
+	struct buffer *buf;
+	struct wp_fifo_v1 *fifo;
+	struct wp_commit_timer_v1 *timer;
+	struct wp_presentation *pres;
+	struct timespec now;
+	pixman_color_t red;
+
+	color_rgb888(&red, 255, 0, 0);
+
+	client = create_client_and_test_surface(100, 50, 100, 100);
+	test_assert_ptr_not_null(client);
+
+	pres = client_get_presentation(client);
+	clock_gettime(client_get_presentation_clock(client), &now);
+
+	timer = wp_commit_timing_manager_v1_get_timer(client->commit_timing_manager,
+						      client->surface->wl_surface);
+
+	fifo = wp_fifo_manager_v1_get_fifo(client->fifo_manager, client->surface->wl_surface);
+	wp_fifo_v1_set_barrier(fifo);
+	buf = surface_commit_color(client, client->surface->wl_surface, &red, 100, 100);
+
+	/* This time is effectively in the past, and can cause no waiting */
+	wp_commit_timer_v1_set_timestamp(timer,
+					 (uint64_t)now.tv_sec >> 32,
+					 now.tv_sec,
+					 now.tv_nsec);
+	wp_fifo_v1_wait_barrier(fifo);
+
+	wl_surface_commit(client->surface->wl_surface);
+
+	client_push_breakpoint(client, suite_data,
+			       WESTON_TEST_BREAKPOINT_SURFACE_STATE_CHECK,
+			       (struct wl_proxy *) client->surface->wl_surface);
+
+	client_roundtrip(client);
+
+	RUN_INSIDE_BREAKPOINT(client, suite_data) {
+		struct weston_surface_state *state = breakpoint->extra;
+
+		test_assert_enum_eq(breakpoint->template_->breakpoint,
+				    WESTON_TEST_BREAKPOINT_SURFACE_STATE_CHECK);
+
+		test_assert_true(state->update_time.valid);
+		test_assert_true(state->update_time.satisfied);
+	}
+
+	wp_presentation_destroy(pres);
+	wp_commit_timer_v1_destroy(timer);
+	wp_fifo_v1_destroy(fifo);
+	buffer_destroy(buf);
+	client_destroy(client);
+
+	return RESULT_OK;
+}
+
 DECLARE_TEST_LIST(
 	TESTFN(get_two_fifos),
 	TESTFN(get_two_fifos_safely),
@@ -696,4 +759,5 @@ DECLARE_TEST_LIST(
 	TESTFN(fifo_on_occluded_surface),
 	TESTFN(fifo_on_subsurface),
 	TESTFN(fifo_when_occlusion_changes),
+	TESTFN(fifo_with_stale_ct),
 );
