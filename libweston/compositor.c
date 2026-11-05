@@ -4308,7 +4308,7 @@ weston_output_latch(struct weston_output *output)
 	weston_compositor_apply_transactions(output->compositor);
 	compositor->latched = true;
 
-	wl_signal_emit(&output->post_latch_signal, output);
+	wl_signal_emit(&output->post_latch_signal, NULL);
 
 	/* We have now latched. It doesn't matter that the repaint
 	 * hasn't happened yet - it is inevitable. We can now clear
