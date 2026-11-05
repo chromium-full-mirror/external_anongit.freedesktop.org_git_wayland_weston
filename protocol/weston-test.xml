@@ -103,6 +103,8 @@
              summary="after output latch (filter type: wl_output)"/>
       <entry name="immediate" value="2"
              summary="immediately"/>
+      <entry name="surface_state_check" value="3"
+             summary="start of surface state check"/>
     </enum>
 
     <request name="client_break">

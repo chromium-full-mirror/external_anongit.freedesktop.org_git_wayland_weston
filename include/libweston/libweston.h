@@ -2315,6 +2315,9 @@ struct weston_surface {
 	/** weston_fast_forward_v1 */
 	struct weston_fast_forward *fast_forwarder;
 	bool fast_forwarding;
+
+	/** For the SURFACE_STATE_CHECK debug breakpoint */
+	struct wl_signal state_check_signal;
 };
 
 struct weston_subsurface {

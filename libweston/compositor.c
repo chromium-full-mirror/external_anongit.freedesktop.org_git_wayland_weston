@@ -1197,6 +1197,7 @@ weston_surface_create(struct weston_compositor *compositor,
 	wl_signal_init(&surface->commit_signal);
 	wl_signal_init(&surface->map_signal);
 	wl_signal_init(&surface->unmap_signal);
+	wl_signal_init(&surface->state_check_signal);
 
 	surface->compositor = compositor;
 	surface->ref_count = 1;

@@ -76,6 +76,7 @@ struct weston_test {
 struct weston_test_surface {
 	struct weston_surface *surface;
 	struct wl_listener surface_destroy_listener;
+	struct wl_listener state_check_listener;
 	struct weston_view *view;
 	int32_t x, y;
 	struct weston_test *test;
@@ -313,6 +314,7 @@ test_surface_destroy(struct weston_test_surface *test_surface)
 	weston_surface_set_label(test_surface->surface, NULL);
 
 	wl_list_remove(&test_surface->surface_destroy_listener.link);
+	wl_list_remove(&test_surface->state_check_listener.link);
 	free(test_surface);
 }
 
@@ -325,6 +327,17 @@ test_surface_handle_surface_destroy(struct wl_listener *l, void *data)
 	assert(test_surface->surface == data);
 
 	test_surface_destroy(test_surface);
+}
+
+static void
+test_surface_handle_state_check(struct wl_listener *listener, void *data)
+{
+	struct weston_test_surface *ts =
+		container_of(listener, struct weston_test_surface,
+			     state_check_listener);
+
+	maybe_breakpoint(ts->test, WESTON_TEST_BREAKPOINT_SURFACE_STATE_CHECK,
+			 ts->surface, data);
 }
 
 static struct weston_test_surface *
@@ -361,6 +374,11 @@ weston_test_surface_create(struct wl_resource *test_resource,
 		test_surface_handle_surface_destroy;
 	wl_signal_add(&surface->destroy_signal,
 		      &test_surface->surface_destroy_listener);
+
+	test_surface->state_check_listener.notify =
+		test_surface_handle_state_check;
+	wl_signal_add(&surface->state_check_signal,
+		      &test_surface->state_check_listener);
 
 	return test_surface;
 

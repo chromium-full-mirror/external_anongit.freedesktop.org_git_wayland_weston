@@ -897,6 +897,8 @@ weston_surface_state_ready(struct weston_surface *surface,
 	WESTON_TRACE_FUNC(("surface state flow", &state->flow));
 	bool ready = true;
 
+	wl_signal_emit(&surface->state_check_signal, state);
+
 	if (surface->fast_forwarding)
 		return ready;
 
