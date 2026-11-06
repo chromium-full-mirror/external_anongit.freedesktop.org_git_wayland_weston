@@ -59,7 +59,7 @@ vulkan_buffer_pool_alloc(struct vulkan_renderer *vr,
 	vulkan_create_buffer(vr, entry->size,
 			     VK_BUFFER_USAGE_TRANSFER_DST_BIT | pool->usage,
 			     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-			     &entry->buffer, &entry->memory);
+			     &entry->buffer, &entry->memory, pool->debug_name);
 
 	result = vkMapMemory(vr->dev, entry->memory, 0, VK_WHOLE_SIZE, 0, &entry->map);
 	check_vk_success(result, "vkMapMemory");

@@ -69,7 +69,8 @@ struct fs_specialization_consts {
 
 static void create_graphics_pipeline(struct vulkan_renderer *vr,
 				      const struct vulkan_pipeline_requirements *req,
-				      struct vulkan_pipeline *pipeline)
+				      struct vulkan_pipeline *pipeline,
+				      const char *debug_name)
 {
 	VkResult result;
 
@@ -270,6 +271,8 @@ static void create_graphics_pipeline(struct vulkan_renderer *vr,
 
 	result = vkCreatePipelineLayout(vr->dev, &pipeline_layout_info, NULL, &pipeline->pipeline_layout);
 	check_vk_success(result, "vkCreatePipelineLayout");
+	vk_debug_name(vr, VK_OBJECT_TYPE_PIPELINE_LAYOUT, pipeline->pipeline_layout,
+		      "PipelineLayout %s", debug_name);
 
 	const VkGraphicsPipelineCreateInfo pipeline_info = {
 		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -290,6 +293,7 @@ static void create_graphics_pipeline(struct vulkan_renderer *vr,
 
 	result = vkCreateGraphicsPipelines(vr->dev, VK_NULL_HANDLE, 1, &pipeline_info, NULL, &pipeline->pipeline);
 	check_vk_success(result, "vkCreateGraphicsPipelines");
+	vk_debug_name(vr, VK_OBJECT_TYPE_PIPELINE, pipeline->pipeline, "Pipeline %s", debug_name);
 
 	vkDestroyShaderModule(vr->dev, fs_module, NULL);
 	vkDestroyShaderModule(vr->dev, vs_module, NULL);
@@ -297,7 +301,8 @@ static void create_graphics_pipeline(struct vulkan_renderer *vr,
 
 static void
 create_descriptor_set_layout(struct vulkan_renderer *vr, struct vulkan_pipeline *pipeline,
-			     const VkSampler *immutable_sampler)
+			     const VkSampler *immutable_sampler,
+			     const char *debug_name)
 {
 	VkResult result;
 
@@ -336,6 +341,9 @@ create_descriptor_set_layout(struct vulkan_renderer *vr, struct vulkan_pipeline 
 
 	result = vkCreateDescriptorSetLayout(vr->dev, &layout_info, NULL, &pipeline->descriptor_set_layout);
 	check_vk_success(result, "vkCreateDescriptorSetLayout");
+	vk_debug_name(vr, VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT,
+		      pipeline->descriptor_set_layout,
+		      "DescriptorSetLayout %s", debug_name);
 }
 
 static char *
@@ -364,13 +372,11 @@ vulkan_pipeline_create(struct vulkan_renderer *vr,
 		 const struct vulkan_pipeline_requirements *reqs)
 {
 	struct vulkan_pipeline *pipeline = NULL;
+	char *desc = create_pipeline_description_string(reqs);
 
 	if (weston_log_scope_is_enabled(vr->pipeline_scope)) {
-		char *desc = create_pipeline_description_string(reqs);
-
 		weston_log_scope_printf(vr->pipeline_scope,
 					"Creating pipeline for: %s\n", desc);
-		free(desc);
 	}
 
 	pipeline = zalloc(sizeof *pipeline);
@@ -384,11 +390,14 @@ vulkan_pipeline_create(struct vulkan_renderer *vr,
 
 	create_descriptor_set_layout(vr, pipeline,
 				     reqs->has_immutable_sampler ?
-				     &reqs->immutable_sampler : NULL);
+				     &reqs->immutable_sampler : NULL,
+				     desc);
 
-	create_graphics_pipeline(vr, reqs, pipeline);
+	create_graphics_pipeline(vr, reqs, pipeline, desc);
 
 	wl_list_insert(&vr->pipeline_list, &pipeline->link);
+
+	free(desc);
 
 	return pipeline;
 }

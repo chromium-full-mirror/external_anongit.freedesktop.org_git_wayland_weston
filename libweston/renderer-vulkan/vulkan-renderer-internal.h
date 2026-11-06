@@ -70,6 +70,7 @@ enum vulkan_inst_ext_flag {
 	EXTENSION_KHR_SURFACE                            = 1ull <<  3,
 	EXTENSION_KHR_WAYLAND_SURFACE                    = 1ull <<  4,
 	EXTENSION_KHR_XCB_SURFACE                        = 1ull <<  5,
+	EXTENSION_EXT_DEBUG_UTILS                        = 1ull <<  6,
 };
 
 /* Keep in sync with vulkan-renderer.c. */
@@ -245,6 +246,9 @@ struct vulkan_renderer {
 	PFN_vkGetPhysicalDeviceXcbPresentationSupportKHR get_xcb_presentation_support;
 #endif
 
+	PFN_vkSetDebugUtilsObjectNameEXT set_debug_utils_object_name;
+	PFN_vkCmdBeginDebugUtilsLabelEXT cmd_begin_debug_utils_label;
+	PFN_vkCmdEndDebugUtilsLabelEXT cmd_end_debug_utils_label;
 	PFN_vkBindImageMemory2KHR bind_image_memory2;
 	PFN_vkGetImageMemoryRequirements2KHR get_image_memory_requirements2;
 	PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
@@ -284,6 +288,7 @@ struct vulkan_buffer_pool_entry {
 struct vulkan_buffer_pool {
 	struct wl_list entry_list;
 	VkBufferUsageFlags usage;
+	const char *debug_name;
 };
 
 static inline struct vulkan_renderer *
@@ -334,9 +339,21 @@ vulkan_device_has_feature(struct vulkan_renderer *vr,
 }
 
 void
+vk_debug_name(struct vulkan_renderer *vr, VkObjectType type, void *handle,
+	      const char *fmt, ...);
+
+void
+vk_debug_label_begin(struct vulkan_renderer *vr, VkCommandBuffer cmd_buffer,
+		     const char *fmt, ...);
+
+void
+vk_debug_label_end(struct vulkan_renderer *vr, VkCommandBuffer cmd_buffer);
+
+void
 vulkan_create_buffer(struct vulkan_renderer *vr, VkDeviceSize size,
 		     VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
-		     VkBuffer *buffer, VkDeviceMemory *memory);
+		     VkBuffer *buffer, VkDeviceMemory *memory,
+		     const char *debug_name);
 
 void
 vulkan_destroy_buffer(VkDevice device, VkBuffer buffer, VkDeviceMemory memory);

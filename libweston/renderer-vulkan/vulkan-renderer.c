@@ -295,6 +295,10 @@ struct dmabuf_format {
 /* Keep in sync with vulkan-renderer-internal.h. */
 static const struct vulkan_extension_table vulkan_inst_ext_table[] = {
 	{
+		.name = VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+		.flag = EXTENSION_EXT_DEBUG_UTILS,
+	},
+	{
 		.name = VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME,
 		.flag = EXTENSION_KHR_EXTERNAL_MEMORY_CAPABILITIES,
 		.instance_dep = EXTENSION_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2,
@@ -418,6 +422,59 @@ static const struct vulkan_extension_table vulkan_device_ext_table[] = {
 		.device_dep = EXTENSION_KHR_SAMPLER_YCBCR_CONVERSION,
 	},
 };
+
+void
+vk_debug_name(struct vulkan_renderer *vr, VkObjectType type, void *handle,
+	      const char *fmt, ...)
+{
+	char name[128];
+	va_list ap;
+
+	if (!vulkan_instance_has(vr, EXTENSION_EXT_DEBUG_UTILS))
+		return;
+
+	va_start(ap, fmt);
+	vsnprintf(name, sizeof(name), fmt, ap);
+	va_end(ap);
+
+	const VkDebugUtilsObjectNameInfoEXT info = {
+		.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+		.objectType = type,
+		.objectHandle = (uint64_t)(uintptr_t)handle,
+		.pObjectName = name,
+	};
+	vr->set_debug_utils_object_name(vr->dev, &info);
+}
+
+void
+vk_debug_label_begin(struct vulkan_renderer *vr, VkCommandBuffer cmd_buffer,
+		     const char *fmt, ...)
+{
+	char name[128];
+	va_list ap;
+
+	if (!vulkan_instance_has(vr, EXTENSION_EXT_DEBUG_UTILS))
+		return;
+
+	va_start(ap, fmt);
+	vsnprintf(name, sizeof(name), fmt, ap);
+	va_end(ap);
+
+	const VkDebugUtilsLabelEXT label = {
+		.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+		.pLabelName = name,
+	};
+	vr->cmd_begin_debug_utils_label(cmd_buffer, &label);
+}
+
+void
+vk_debug_label_end(struct vulkan_renderer *vr, VkCommandBuffer cmd_buffer)
+{
+	if (!vulkan_instance_has(vr, EXTENSION_EXT_DEBUG_UTILS))
+		return;
+
+	vr->cmd_end_debug_utils_label(cmd_buffer);
+}
 
 static void
 transition_image_layout(VkCommandBuffer cmd_buffer, VkImage image,
@@ -1034,7 +1091,8 @@ find_memory_type(struct vulkan_renderer *vr, uint32_t allowed, VkMemoryPropertyF
 void
 vulkan_create_buffer(struct vulkan_renderer *vr, VkDeviceSize size,
 		     VkBufferUsageFlags usage, VkMemoryPropertyFlags properties,
-		     VkBuffer *buffer, VkDeviceMemory *memory)
+		     VkBuffer *buffer, VkDeviceMemory *memory,
+		     const char *debug_name)
 {
 	VkResult result;
 
@@ -1046,6 +1104,8 @@ vulkan_create_buffer(struct vulkan_renderer *vr, VkDeviceSize size,
 	};
 	result = vkCreateBuffer(vr->dev, &buffer_info, NULL, buffer);
 	check_vk_success(result, "vkCreateBuffer");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_BUFFER, *buffer, "Buffer %s", debug_name);
 
 	VkMemoryRequirements mem_requirements;
 	vkGetBufferMemoryRequirements(vr->dev, *buffer, &mem_requirements);
@@ -1061,6 +1121,8 @@ vulkan_create_buffer(struct vulkan_renderer *vr, VkDeviceSize size,
 
 	result = vkAllocateMemory(vr->dev, &alloc_info, NULL, memory);
 	check_vk_success(result, "vkAllocateMemory");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_DEVICE_MEMORY, *memory, "Memory %s", debug_name);
 
 	result = vkBindBufferMemory(vr->dev, *buffer, *memory, 0);
 	check_vk_success(result, "vkBindBufferMemory");
@@ -1144,7 +1206,8 @@ create_image(struct vulkan_renderer *vr,
 	     uint32_t width, uint32_t height,
 	     VkFormat format, VkImageTiling tiling,
 	     VkImageUsageFlags usage, VkMemoryPropertyFlags properties,
-	     VkImage *image, VkDeviceMemory *memory)
+	     VkImage *image, VkDeviceMemory *memory,
+	     const char *debug_name)
 {
 	VkResult result;
 
@@ -1165,6 +1228,8 @@ create_image(struct vulkan_renderer *vr,
 	};
 	result = vkCreateImage(vr->dev, &image_info, NULL, image);
 	check_vk_success(result, "vkCreateImage");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_IMAGE, *image, "Image %s", debug_name);
 
 	VkMemoryRequirements mem_requirements;
 	vkGetImageMemoryRequirements(vr->dev, *image, &mem_requirements);
@@ -1180,14 +1245,17 @@ create_image(struct vulkan_renderer *vr,
 
 	result = vkAllocateMemory(vr->dev, &alloc_info, NULL, memory);
 	check_vk_success(result, "vkAllocateMemory");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_DEVICE_MEMORY, *memory, "Memory %s", debug_name);
 
 	result = vkBindImageMemory(vr->dev, *image, *memory, 0);
 	check_vk_success(result, "vkBindImageMemory");
 }
 
 static void
-create_framebuffer(VkDevice device, VkRenderPass renderpass, VkImageView image_view,
-		   uint32_t width, uint32_t height, VkFramebuffer *framebuffer)
+create_framebuffer(struct vulkan_renderer *vr, VkRenderPass renderpass, VkImageView image_view,
+		   uint32_t width, uint32_t height, VkFramebuffer *framebuffer,
+		   const char *debug_name)
 {
 	VkResult result;
 
@@ -1201,13 +1269,16 @@ create_framebuffer(VkDevice device, VkRenderPass renderpass, VkImageView image_v
 		.layers = 1,
 	};
 
-	result = vkCreateFramebuffer(device, &framebuffer_create_info, NULL, framebuffer);
+	result = vkCreateFramebuffer(vr->dev, &framebuffer_create_info, NULL, framebuffer);
 	check_vk_success(result, "vkCreateFramebuffer");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_FRAMEBUFFER, *framebuffer, "Framebuffer %s", debug_name);
 }
 
 static void
-create_image_view_ycbcr(VkDevice device, VkImage image, VkFormat format,
-		        VkSamplerYcbcrConversion ycbcr_conv, VkImageView *image_view)
+create_image_view_ycbcr(struct vulkan_renderer *vr, VkImage image, VkFormat format,
+		        VkSamplerYcbcrConversion ycbcr_conv, VkImageView *image_view,
+		        const char *debug_name)
 {
 	VkResult result;
 
@@ -1229,14 +1300,17 @@ create_image_view_ycbcr(VkDevice device, VkImage image, VkFormat format,
 	if (ycbcr_conv != VK_NULL_HANDLE)
 		pnext(&view_info, &sampler_ycbcr_conv_info);
 
-	result = vkCreateImageView(device, &view_info, NULL, image_view);
+	result = vkCreateImageView(vr->dev, &view_info, NULL, image_view);
 	check_vk_success(result, "vkCreateImageView");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_IMAGE_VIEW, *image_view, "ImageView %s", debug_name);
 }
 
 static void
-create_image_view(VkDevice device, VkImage image, VkFormat format, VkImageView *image_view)
+create_image_view(struct vulkan_renderer *vr, VkImage image, VkFormat format,
+		  VkImageView *image_view, const char *debug_name)
 {
-	create_image_view_ycbcr(device, image, format, VK_NULL_HANDLE, image_view);
+	create_image_view_ycbcr(vr, image, format, VK_NULL_HANDLE, image_view, debug_name);
 }
 
 static void
@@ -1340,7 +1414,7 @@ vulkan_renderer_do_read_pixels(struct vulkan_renderer *vr,
 	vulkan_create_buffer(vr, buffer_size,
 			     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 			     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-			     &dst_buffer, &dst_memory);
+			     &dst_buffer, &dst_memory, "read pixels");
 
 	// TODO: async implementation of this
 	VkCommandBuffer cmd_buffer;
@@ -1879,6 +1953,9 @@ draw_paint_node(struct weston_paint_node *pnode,
 		goto out;
 	}
 
+	vk_debug_label_begin(vr, fr->cmd_buffer, "paint node %s (%s)",
+			     pnode->internal_name, pnode->surface->label);
+
 	pipeline = vulkan_renderer_get_pipeline(vr, &pconf.req);
 	assert(pipeline);
 
@@ -1991,6 +2068,8 @@ draw_paint_node(struct weston_paint_node *pnode,
 
 	pixman_region32_fini(&surface_blend);
 	pixman_region32_fini(&surface_opaque);
+
+	vk_debug_label_end(vr, fr->cmd_buffer);
 
 out:
 	WESTON_TRACE_COMMIT_ANNOTATION("render check");
@@ -2304,6 +2383,8 @@ draw_output_borders(struct weston_output *output,
 	if (border_status == BORDER_STATUS_CLEAN)
 		return; /* Clean. Nothing to do. */
 
+	vk_debug_label_begin(vr, cmd_buffer, "output %s borders", output->name);
+
 	weston_matrix_init(&pconf.projection);
 
 	weston_matrix_translate(&pconf.projection,
@@ -2337,6 +2418,8 @@ draw_output_borders(struct weston_output *output,
 		draw_output_border_texture(vr, vo, &pconf, side,
 					   g.x, g.y, g.width, g.height, cmd_buffer, fr);
 	}
+
+	vk_debug_label_end(vr, cmd_buffer);
 }
 
 static void
@@ -2520,6 +2603,8 @@ vulkan_renderer_create_swapchain(struct weston_output *output,
 		swapchain_create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 
 	vkCreateSwapchainKHR(vr->dev, &swapchain_create_info, NULL, &vo->swapchain.swapchain);
+	vk_debug_name(vr, VK_OBJECT_TYPE_SWAPCHAIN_KHR, vo->swapchain.swapchain,
+		      "Swapchain output %s", output->name);
 
 	vkGetSwapchainImagesKHR(vr->dev, vo->swapchain.swapchain, &vo->image_count, NULL);
 	assert(vo->image_count > 0);
@@ -2532,11 +2617,17 @@ vulkan_renderer_create_swapchain(struct weston_output *output,
 
 	for (uint32_t i = 0; i < vo->image_count; i++) {
 		struct vulkan_renderer_image *im = &vo->images[i];
+		char debug_name[128];
+
 		im->image = swapchain_images[i];
 
-		create_image_view(vr->dev, swapchain_images[i], format, &im->image_view);
-		create_framebuffer(vr->dev, vo->renderpass, im->image_view,
-				   fb_size.width, fb_size.height, &im->framebuffer);
+		snprintf(debug_name, sizeof(debug_name),
+			 "output %s swapchain image %u", output->name, i);
+
+		vk_debug_name(vr, VK_OBJECT_TYPE_IMAGE, swapchain_images[i], "Image %s", debug_name);
+		create_image_view(vr, swapchain_images[i], format, &im->image_view, debug_name);
+		create_framebuffer(vr, vo->renderpass, im->image_view,
+				   fb_size.width, fb_size.height, &im->framebuffer, debug_name);
 
 		transition_image_layout(cmd_buffer, swapchain_images[i],
 					VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -2756,6 +2847,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 		.renderArea = render_area,
 	};
 	vkCmdBeginRenderPass(cmd_buffer, &renderpass_begin_info, VK_SUBPASS_CONTENTS_INLINE);
+	vk_debug_label_begin(vr, cmd_buffer, "output %s repaint", output->name);
 
 	const VkViewport viewport = {
 		.x = vo->area.x,
@@ -2809,6 +2901,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 
 	wl_signal_emit(&output->frame_signal, output_damage);
 
+	vk_debug_label_end(vr, cmd_buffer);
 	vkCmdEndRenderPass(cmd_buffer);
 
 	if (rb->dmabuf) {
@@ -3262,10 +3355,14 @@ static void
 create_texture_image(struct vulkan_renderer *vr,
 		     struct vulkan_renderer_texture_image *texture,
 		     const struct pixel_format_info *pixel_format,
-		     uint32_t buffer_width, uint32_t buffer_height, uint32_t pitch)
+		     uint32_t buffer_width, uint32_t buffer_height, uint32_t pitch,
+		     const char *debug_name)
 {
 	VkDeviceSize image_size = pitch * buffer_height * (pixel_format->bpp/8);
 	VkResult result;
+
+	char staging_name[128];
+	snprintf(staging_name, sizeof(staging_name), "%s staging", debug_name);
 
 	const VkFenceCreateInfo fence_info = {
 		.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
@@ -3286,14 +3383,15 @@ create_texture_image(struct vulkan_renderer *vr,
 	vulkan_create_buffer(vr, image_size,
 			     VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 			     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-			     &texture->staging_buffer, &texture->staging_memory);
+			     &texture->staging_buffer, &texture->staging_memory,
+			     staging_name);
 
 	result = vkMapMemory(vr->dev, texture->staging_memory, 0, image_size, 0, &texture->staging_map);
 	check_vk_success(result, "vkMapMemory");
 
 	create_image(vr, buffer_width, buffer_height, pixel_format->vulkan_format, VK_IMAGE_TILING_OPTIMAL,
 		     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-		     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &texture->image, &texture->memory);
+		     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &texture->image, &texture->memory, debug_name);
 }
 
 static void
@@ -3401,7 +3499,8 @@ create_image_multiplanar(struct vulkan_renderer *vr,
 		  struct vulkan_renderer_texture_image *texture,
 		  uint32_t num_planes,
 		  VkFormat format, VkImageTiling tiling,
-		  VkImageUsageFlags usage, VkMemoryPropertyFlags properties)
+		  VkImageUsageFlags usage, VkMemoryPropertyFlags properties,
+		  const char *debug_name)
 {
 	assert(vulkan_device_has(vr, EXTENSION_KHR_BIND_MEMORY_2));
 	assert(vulkan_device_has(vr, EXTENSION_KHR_GET_MEMORY_REQUIREMENTS_2));
@@ -3427,6 +3526,8 @@ create_image_multiplanar(struct vulkan_renderer *vr,
 
 	result = vkCreateImage(vr->dev, &image_info, NULL, &texture->image);
 	check_vk_success(result, "vkCreateImage");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_IMAGE, texture->image, "Image %s", debug_name);
 
 	VkImagePlaneMemoryRequirementsInfo plane_req_info[MAX_PLANES] = {
 		{
@@ -3499,6 +3600,9 @@ create_image_multiplanar(struct vulkan_renderer *vr,
 	};
 	result = vkAllocateMemory(vr->dev, &alloc_info, NULL, &texture->memory);
 	check_vk_success(result, "vkAllocateMemory");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_DEVICE_MEMORY, texture->memory,
+			      "Memory %s", debug_name);
 
 	VkBindImagePlaneMemoryInfo bind_plane[MAX_PLANES] = {
 		{
@@ -3542,11 +3646,15 @@ create_image_multiplanar(struct vulkan_renderer *vr,
 	result = vr->bind_image_memory2(vr->dev, num_planes, bind_info);
 	check_vk_success(result, "vkBindImageMemory2");
 
+	char staging_name[128];
+	snprintf(staging_name, sizeof(staging_name), "%s staging", debug_name);
+
 	VkDeviceSize image_size = total_size;
 	vulkan_create_buffer(vr, image_size,
 			     VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 			     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-			     &texture->staging_buffer, &texture->staging_memory);
+			     &texture->staging_buffer, &texture->staging_memory,
+			     staging_name);
 
 	result = vkMapMemory(vr->dev, texture->staging_memory, 0, image_size, 0, &texture->staging_map);
 	check_vk_success(result, "vkMapMemory");
@@ -3556,7 +3664,8 @@ static void
 create_texture_image_multiplanar(struct vulkan_renderer *vr,
 				 struct vulkan_renderer_texture_image *texture,
 				 const struct pixel_format_info *pixel_format,
-				 uint32_t buffer_width, uint32_t buffer_height)
+				 uint32_t buffer_width, uint32_t buffer_height,
+				 const char *debug_name)
 {
 	VkResult result;
 
@@ -3581,7 +3690,7 @@ create_texture_image_multiplanar(struct vulkan_renderer *vr,
 	create_image_multiplanar(vr, buffer_width, buffer_height, texture, num_planes,
 				 pixel_format->vulkan_format, VK_IMAGE_TILING_OPTIMAL,
 				 VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-				 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+				 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, debug_name);
 }
 
 static void
@@ -3680,12 +3789,16 @@ vulkan_renderer_attach_shm(struct weston_surface *surface, struct weston_buffer 
 					  format_props);
 	}
 
+	char debug_name[128];
+	snprintf(debug_name, sizeof(debug_name), "surface %s shm image",
+		 surface->internal_name);
+
 	if (num_planes > 1) {
 		create_texture_image_multiplanar(vr, &vbds->texture, buffer->pixel_format,
-						 buffer->width, buffer->height);
+						 buffer->width, buffer->height, debug_name);
 	} else {
 		create_texture_image(vr, &vbds->texture, buffer->pixel_format,
-				     buffer->width, buffer->height, pitch);
+				     buffer->width, buffer->height, pitch, debug_name);
 	}
 
 	if (is_ycbcr && !separate_filter)
@@ -3693,8 +3806,8 @@ vulkan_renderer_attach_shm(struct weston_surface *surface, struct weston_buffer 
 
 	create_texture_sampler_ycbcr(vr, &vsds->sampler_nearest, vsds->ycbcr_conv, VK_FILTER_NEAREST);
 	create_texture_sampler_ycbcr(vr, &vsds->sampler_linear, vsds->ycbcr_conv, VK_FILTER_LINEAR);
-	create_image_view_ycbcr(vr->dev, vbds->texture.image, buffer->pixel_format->vulkan_format,
-				vsds->ycbcr_conv, &vsds->image_view);
+	create_image_view_ycbcr(vr, vbds->texture.image, buffer->pixel_format->vulkan_format,
+				vsds->ycbcr_conv, &vsds->image_view, debug_name);
 
 	vs->draw_state = vsds;
 }
@@ -3704,8 +3817,9 @@ create_texture_image_dummy(struct vulkan_renderer *vr)
 {
 	const struct pixel_format_info *dummy_pixel_format = pixel_format_get_info(DRM_FORMAT_ARGB8888);
 	const uint32_t dummy_pixels[1] = { 0 };
-	create_texture_image(vr, &vr->dummy.image, dummy_pixel_format, 1, 1, 1);
-	create_image_view(vr->dev, vr->dummy.image.image, dummy_pixel_format->vulkan_format, &vr->dummy.image_view);
+	create_texture_image(vr, &vr->dummy.image, dummy_pixel_format, 1, 1, 1, "dummy image");
+	create_image_view(vr, vr->dummy.image.image, dummy_pixel_format->vulkan_format,
+			  &vr->dummy.image_view, "dummy image");
 	create_texture_sampler(vr, &vr->dummy.sampler, VK_FILTER_NEAREST);
 	update_texture_image_all(vr, &vr->dummy.image, VK_IMAGE_LAYOUT_UNDEFINED,
 				 dummy_pixel_format, 1, 1, 1, dummy_pixels);
@@ -3798,10 +3912,14 @@ vulkan_renderer_attach_buffer(struct weston_surface *surface,
 	if (!separate_filter && vsds->ycbcr_conv != VK_NULL_HANDLE)
 		weston_log("warning: format %s does not support separate reconstruction filter\n", pixel_format->drm_format_name);
 
+	char debug_name[128];
+	snprintf(debug_name, sizeof(debug_name), "surface %s dmabuf image",
+		 surface->internal_name);
+
 	create_texture_sampler_ycbcr(vr, &vsds->sampler_nearest, vsds->ycbcr_conv, VK_FILTER_NEAREST);
 	create_texture_sampler_ycbcr(vr, &vsds->sampler_linear, vsds->ycbcr_conv, VK_FILTER_LINEAR);
-	create_image_view_ycbcr(vr->dev, vb->draw_state->texture.image, pixel_format->vulkan_format,
-				vsds->ycbcr_conv, &vsds->image_view);
+	create_image_view_ycbcr(vr, vb->draw_state->texture.image, pixel_format->vulkan_format,
+				vsds->ycbcr_conv, &vsds->image_view, debug_name);
 
 	vs->draw_state = vsds;
 }
@@ -3966,10 +4084,16 @@ vulkan_renderer_output_set_border(struct weston_output *output,
 	const uint32_t drm_format = DRM_FORMAT_ARGB8888;
 	const struct pixel_format_info *pixel_format = pixel_format_get_info(drm_format);
 	uint32_t pitch = tex_width;
+	char debug_name[128];
 
-	create_texture_image(vr, &border->texture, pixel_format, tex_width, height, pitch);
-	create_image_view(vr->dev, border->texture.image, pixel_format->vulkan_format, &border->image_view);
+	snprintf(debug_name, sizeof(debug_name), "output %s border %d",
+		 output->name, side);
+
+	create_texture_image(vr, &border->texture, pixel_format, tex_width, height, pitch, debug_name);
+	create_image_view(vr, border->texture.image, pixel_format->vulkan_format,
+			  &border->image_view, debug_name);
 	create_texture_sampler(vr, &border->sampler, VK_FILTER_NEAREST);
+
 	update_texture_image_all(vr, &border->texture, VK_IMAGE_LAYOUT_UNDEFINED,
 				 pixel_format, tex_width, height, pitch, data);
 }
@@ -4015,7 +4139,8 @@ static int
 import_dmabuf(struct vulkan_renderer *vr,
 	      VkImage image,
 	      VkDeviceMemory *memory,
-	      const struct dmabuf_attributes *attributes)
+	      const struct dmabuf_attributes *attributes,
+	      const char *debug_name)
 {
 	VkResult result;
 
@@ -4086,6 +4211,8 @@ import_dmabuf(struct vulkan_renderer *vr,
 
 	result = vkAllocateMemory(vr->dev, &memory_allocate_info, NULL, memory);
 	check_vk_success(result, "vkAllocateMemory");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_DEVICE_MEMORY, *memory, "Memory %s", debug_name);
 
 	result = vkBindImageMemory(vr->dev, image, *memory, 0);
 	check_vk_success(result, "vkBindImageMemory");
@@ -4096,7 +4223,8 @@ import_dmabuf(struct vulkan_renderer *vr,
 static void
 create_dmabuf_image(struct vulkan_renderer *vr,
 		    const struct dmabuf_attributes *attributes,
-		    VkImageUsageFlags usage, VkImage *image)
+		    VkImageUsageFlags usage, VkImage *image,
+		    const char *debug_name)
 {
 	VkResult result;
 	int width = attributes->width;
@@ -4158,6 +4286,8 @@ create_dmabuf_image(struct vulkan_renderer *vr,
 
 	result = vkCreateImage(vr->dev, &image_info, NULL, image);
 	check_vk_success(result, "vkCreateImage");
+	if (debug_name)
+		vk_debug_name(vr, VK_OBJECT_TYPE_IMAGE, *image, "Image %s", debug_name);
 }
 
 static int
@@ -4294,6 +4424,8 @@ vulkan_renderer_create_output_frames(struct weston_output *output,
 		};
 		result = vkAllocateCommandBuffers(vr->dev, &cmd_alloc_info, &fr->cmd_buffer);
 		check_vk_success(result, "vkAllocateCommandBuffers");
+		vk_debug_name(vr, VK_OBJECT_TYPE_COMMAND_BUFFER, fr->cmd_buffer,
+			      "CommandBuffer output %s frame %u", output->name, i);
 
 		VkSemaphoreCreateInfo semaphore_info = {
 			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -4312,8 +4444,10 @@ vulkan_renderer_create_output_frames(struct weston_output *output,
 		wl_list_init(&fr->dspool_list);
 		wl_list_init(&fr->vertex_pool.entry_list);
 		fr->vertex_pool.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+		fr->vertex_pool.debug_name = "vertex buffer pool";
 		wl_list_init(&fr->ubo_pool.entry_list);
 		fr->ubo_pool.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+		fr->ubo_pool.debug_name = "ubo pool";
 		wl_list_init(&fr->acquire_fence_list);
 
 		if (vr->timeline_support) {
@@ -4391,6 +4525,8 @@ create_renderpass(struct weston_output *output, VkFormat format, VkImageLayout a
 
 	result = vkCreateRenderPass(vr->dev, &renderpass_create_info, NULL, &vo->renderpass);
 	check_vk_success(result, "vkCreateRenderPass");
+	vk_debug_name(vr, VK_OBJECT_TYPE_RENDER_PASS, vo->renderpass,
+		      "RenderPass output %s", output->name);
 
 	return 0;
 }
@@ -4644,19 +4780,23 @@ vulkan_renderer_create_renderbuffer(struct weston_output *output,
 	renderbuffer->stride = stride;
 
 	struct vulkan_renderer_image *im = xzalloc(sizeof(*im));
+	char debug_name[128];
 
 	// Command here only for the layout transition
 	VkCommandBuffer cmd_buffer;
 	vulkan_renderer_cmd_begin(vr, &cmd_buffer);
 
+	snprintf(debug_name, sizeof(debug_name),
+		"output %s renderbuffer", output->name);
+
 	create_image(vr, fb_size->width, fb_size->height, format, VK_IMAGE_TILING_OPTIMAL,
 		     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-		     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &im->image, &im->memory);
+		     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &im->image, &im->memory, debug_name);
 
-	create_image_view(vr->dev, im->image, format, &im->image_view);
+	create_image_view(vr, im->image, format, &im->image_view, debug_name);
 
-	create_framebuffer(vr->dev, vo->renderpass, im->image_view,
-			   fb_size->width, fb_size->height, &im->framebuffer);
+	create_framebuffer(vr, vo->renderpass, im->image_view,
+			   fb_size->width, fb_size->height, &im->framebuffer, debug_name);
 
 	transition_image_layout(cmd_buffer, im->image,
 				VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -4693,18 +4833,22 @@ vulkan_renderer_create_renderbuffer_dmabuf(struct weston_output *output,
 	renderbuffer = xzalloc(sizeof(*renderbuffer));
 
 	struct vulkan_renderer_image *im = xzalloc(sizeof(*im));
+	char debug_name[128];
+
+	snprintf(debug_name, sizeof(debug_name),
+		"output %s dmabuf renderbuffer", output->name);
 
 	create_dmabuf_image(vr, attributes,
 			    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-			    &im->image);
+			    &im->image, debug_name);
 
-	import_dmabuf(vr, im->image, &im->memory, attributes);
+	import_dmabuf(vr, im->image, &im->memory, attributes, debug_name);
 
 	VkFormat format = pixel_format->vulkan_format;
-	create_image_view(vr->dev, im->image, format, &im->image_view);
+	create_image_view(vr, im->image, format, &im->image_view, debug_name);
 
-	create_framebuffer(vr->dev, vo->renderpass, im->image_view,
-			   fb_size->width, fb_size->height, &im->framebuffer);
+	create_framebuffer(vr, vo->renderpass, im->image_view,
+			   fb_size->width, fb_size->height, &im->framebuffer, debug_name);
 
 	create_image_semaphores(vr, vo, im);
 
@@ -4751,11 +4895,16 @@ vulkan_renderer_import_dmabuf(struct weston_compositor *ec,
 	wl_list_init(&vbds->link);
 	vb->draw_state = vbds;
 
+	char debug_name[128];
+	snprintf(debug_name, sizeof(debug_name), "dmabuf image fd %d",
+		 attributes->fd[0]);
+
 	create_dmabuf_image(vr, &dmabuf->attributes,
 			    VK_IMAGE_USAGE_SAMPLED_BIT,
-			    &vbds->texture.image);
+			    &vbds->texture.image, debug_name);
 
-	import_dmabuf(vr, vbds->texture.image, &vbds->texture.memory, &dmabuf->attributes);
+	import_dmabuf(vr, vbds->texture.image, &vbds->texture.memory,
+		      &dmabuf->attributes, debug_name);
 
 	assert(vb->num_planes == 0);
 	vb->num_planes = 1;
@@ -4971,7 +5120,6 @@ vulkan_renderer_log_extensions(struct vulkan_renderer *vr,
 	}
 }
 
-#if defined(BUILD_WAYLAND_COMPOSITOR) || defined(BUILD_X11_COMPOSITOR)
 static void
 load_instance_proc(struct vulkan_renderer *vr, const char *func, void *proc_ptr)
 {
@@ -4986,11 +5134,17 @@ load_instance_proc(struct vulkan_renderer *vr, const char *func, void *proc_ptr)
 
 	*(void **)proc_ptr = proc;
 }
-#endif
 
 static void
 vulkan_renderer_setup_instance_extensions(struct vulkan_renderer *vr)
 {
+	// VK_EXT_debug_utils
+	if (vulkan_instance_has(vr, EXTENSION_EXT_DEBUG_UTILS)) {
+		load_instance_proc(vr, "vkSetDebugUtilsObjectNameEXT", &vr->set_debug_utils_object_name);
+		load_instance_proc(vr, "vkCmdBeginDebugUtilsLabelEXT", &vr->cmd_begin_debug_utils_label);
+		load_instance_proc(vr, "vkCmdEndDebugUtilsLabelEXT", &vr->cmd_end_debug_utils_label);
+	}
+
 #if defined(BUILD_WAYLAND_COMPOSITOR)
 	if (vulkan_instance_has(vr, EXTENSION_KHR_WAYLAND_SURFACE)) {
 		load_instance_proc(vr, "vkCreateWaylandSurfaceKHR", &vr->create_wayland_surface);
