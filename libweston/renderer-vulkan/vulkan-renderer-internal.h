@@ -93,6 +93,10 @@ enum vulkan_device_ext_flag {
 	EXTENSION_EXT_YCBCR_2PLANE_444_FORMATS           = 1ull << 16,
 };
 
+enum vulkan_device_feature_flag {
+	DEVICE_FEATURE_FILLMODENONSOLID                  = 1ull <<  0,
+};
+
 enum vulkan_pipeline_texture_variant {
 	PIPELINE_VARIANT_NONE = 0,
 /* Keep the following in sync with Vulkan shader.frag. */
@@ -127,6 +131,7 @@ struct vulkan_pipeline_requirements
 	bool input_is_premult:1;
 	bool blend:1;
 	bool green_tint:1;
+	bool wireframe:1;
 	bool has_immutable_sampler:1;
 	VkRenderPass renderpass;
 
@@ -212,6 +217,7 @@ struct vulkan_renderer {
 	uint64_t frame_seq; /* Count frame submissions to this queue */
 
 	uint64_t device_extensions;
+	uint64_t device_features;
 	bool semaphore_import_export;
 	VkDevice dev;
 
@@ -318,6 +324,13 @@ vulkan_device_has(struct vulkan_renderer *vr,
 		  enum vulkan_device_ext_flag flag)
 {
 	return (vr->device_extensions & ((uint64_t) flag)) == ((uint64_t) flag);
+}
+
+static inline bool
+vulkan_device_has_feature(struct vulkan_renderer *vr,
+			  enum vulkan_device_feature_flag flag)
+{
+	return (vr->device_features & ((uint64_t) flag)) == ((uint64_t) flag);
 }
 
 void

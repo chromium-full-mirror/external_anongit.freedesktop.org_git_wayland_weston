@@ -119,7 +119,7 @@ Rotate the window (if supported)
 .SS DEBUG BINDINGS
 The combination \fBmod + Shift + Space\fR begins a debug binding. Debug
 bindings are completed by pressing an additional key. For example, pressing
-M may cycle through the GL renderer debug modes. Most debug effects can be
+M may cycle through the renderer debug modes. Most debug effects can be
 disabled again by repeating the command. Debug bindings are often tied to
 specific backends. Below are the debug bindings available.
 
@@ -143,7 +143,7 @@ Does not interfere with the cursor planes.
 .RS 4
 Cycle through renderer debug modes.
 gl-renderer debug modes: none, wireframe, batches, damage, opaque.
-vulkan-renderer debug modes: none, fragment.
+vulkan-renderer debug modes: none, fragment, wireframe.
 .RE
 - KEY_R :
 .RS 4

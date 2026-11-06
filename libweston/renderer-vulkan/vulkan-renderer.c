@@ -75,6 +75,7 @@
 enum vulkan_debug_mode {
 	DEBUG_MODE_NONE = 0,
 	DEBUG_MODE_FRAGMENT,
+	DEBUG_MODE_WIREFRAME,
 	DEBUG_MODE_LAST,
 };
 
@@ -1971,6 +1972,23 @@ draw_paint_node(struct weston_paint_node *pnode,
 		vs->used_in_output_repaint = true;
 	}
 
+	/* In wireframe debug mode, draw an extra pass over the entire
+	 * surface with wireframe meshes */
+	if (vr->debug_mode == DEBUG_MODE_WIREFRAME && vs->used_in_output_repaint) {
+		pixman_region32_t surface_all;
+		struct vulkan_pipeline_config alt = pconf;
+
+		alt.req.wireframe = true;
+		alt.req.blend = false;
+
+		pixman_region32_init(&surface_all);
+		pixman_region32_union(&surface_all, &surface_opaque, &surface_blend);
+
+		repaint_region(vr, pnode, &repaint, &surface_all, &alt, fr, &descriptor_set);
+
+		pixman_region32_fini(&surface_all);
+	}
+
 	pixman_region32_fini(&surface_blend);
 	pixman_region32_fini(&surface_opaque);
 
@@ -2617,6 +2635,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	VkResult result;
 	uint32_t swapchain_index;
 	VkImageLayout expected_layout;
+	bool wireframe_debug = (vr->debug_mode == DEBUG_MODE_WIREFRAME);
 
 	assert(vo);
 	assert(!renderbuffer ||
@@ -2750,6 +2769,24 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 
 	VkRect2D scissor;
 	pixman_region_to_scissor(output, &rb->damage, rb->border_status, &scissor);
+
+	if (wireframe_debug) {
+		/* In wireframe debug mode, redraw undamaged areas
+		 * to clear wireframe lines left over. */
+		pixman_region32_t undamaged;
+
+		scissor = render_area;
+		vkCmdSetScissor(cmd_buffer, 0, 1, &render_area);
+
+		pixman_region32_init(&undamaged);
+		pixman_region32_subtract(&undamaged, &output->region, &rb->damage);
+		vr->debug_mode = DEBUG_MODE_NONE;
+		repaint_views(output, &undamaged, fr);
+
+		vr->debug_mode = DEBUG_MODE_WIREFRAME;
+		pixman_region32_fini(&undamaged);
+	}
+
 	WESTON_TRACE_ANNOTATE(("x", scissor.offset.x),
 			      ("y", scissor.offset.y),
 			      ("width", scissor.extent.width),
@@ -2853,12 +2890,23 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 		extents = weston_matrix_transform_rect(&output->matrix,
 						       rb->damage.extents);
 
-		const struct weston_geometry rect = {
+		struct weston_geometry rect = {
 			.x = vo->area.x + extents.x1,
 			.y = vo->area.y + extents.y1,
 			.width = extents.x2 - extents.x1,
 			.height = extents.y2 - extents.y1,
 		};
+
+		/* In wireframe debug mode the whole output was redrawn above,
+		 * not just rb->damage, so the full area needs to be read back. */
+		if (wireframe_debug) {
+			rect = (struct weston_geometry) {
+				.x = vo->area.x,
+				.y = vo->area.y,
+				.width = vo->area.width,
+				.height = vo->area.height,
+			};
+		}
 
 		vulkan_renderer_do_read_pixels(vr, im->image, expected_layout,
 					       vo, vo->pixel_format,
@@ -2878,7 +2926,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 			.pResults = NULL,
 		};
 
-		if (vulkan_device_has(vr, EXTENSION_KHR_INCREMENTAL_PRESENT)) {
+		if (vulkan_device_has(vr, EXTENSION_KHR_INCREMENTAL_PRESENT) && !wireframe_debug) {
 			uint32_t nrects;
 			VkRectLayerKHR *rects;
 			pixman_region_to_present_region(output, output_damage,
@@ -4864,9 +4912,14 @@ debug_mode_binding(struct weston_keyboard *keyboard,
 {
 	struct weston_compositor *compositor = data;
 	struct vulkan_renderer *vr = get_renderer(compositor);
-	int mode;
+	int mode = vr->debug_mode;
 
-	mode = (vr->debug_mode + 1) % DEBUG_MODE_LAST;
+	mode = (mode + 1) % DEBUG_MODE_LAST;
+	if (mode == DEBUG_MODE_WIREFRAME && !vulkan_device_has_feature(vr, DEVICE_FEATURE_FILLMODENONSOLID)) {
+		weston_log("Vulkan device does not support fillModeNonSolid, skipping wireframe debug mode.\n");
+		mode = (mode + 1) % DEBUG_MODE_LAST;
+	}
+
 	vr->debug_mode = mode;
 
 	weston_compositor_damage_all(compositor);
@@ -5099,6 +5152,9 @@ vulkan_renderer_create_device(struct vulkan_renderer *vr)
 	}
 	vkGetPhysicalDeviceFeatures2(vr->phys_dev, &phys_dev_features);
 
+	if (phys_dev_features.features.fillModeNonSolid)
+		vr->device_features |= DEVICE_FEATURE_FILLMODENONSOLID;
+
 	const VkDeviceQueueCreateInfo device_queue_info = {
 		.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
 		.queueFamilyIndex = vr->queue_family,
@@ -5129,6 +5185,14 @@ vulkan_renderer_create_device(struct vulkan_renderer *vr)
 		if (phys_dev_2plane444_features.ycbcr2plane444Formats)
 			pnext(&device_create_info, &ycbcr_2plane444_features);
 	}
+
+	/* fillModeNonSolid needs to be enabled when creating the device,
+	 * if supported */
+	VkPhysicalDeviceFeatures2 enabled_features = {
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+		.features.fillModeNonSolid = vulkan_device_has_feature(vr, DEVICE_FEATURE_FILLMODENONSOLID),
+	};
+	pnext(&device_create_info, &enabled_features);
 
 	result = vkCreateDevice(vr->phys_dev, &device_create_info, NULL, &vr->dev);
 	check_vk_success(result, "vkCreateDevice");

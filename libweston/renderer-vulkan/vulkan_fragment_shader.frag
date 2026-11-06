@@ -13,6 +13,7 @@ layout(location = 0) out vec4 fragcolor;
 layout(constant_id = 0) const int c_variant = 0;
 layout(constant_id = 1) const bool c_input_is_premult = false;
 layout(constant_id = 2) const bool c_green_tint = false;
+layout(constant_id = 3) const bool c_wireframe = false;
 
 #define PIPELINE_VARIANT_RGBA     1
 #define PIPELINE_VARIANT_RGBX     2
@@ -44,6 +45,11 @@ sample_input_texture()
 
 void main() {
 	vec4 color;
+
+	if (c_wireframe) {
+		fragcolor = vec4(1.0, 1.0, 1.0, 1.0);
+		return;
+	}
 
 	/* Electrical (non-linear) RGBA values, may be premult or not */
 	color = sample_input_texture();

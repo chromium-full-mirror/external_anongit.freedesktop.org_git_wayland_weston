@@ -64,6 +64,7 @@ struct fs_specialization_consts {
 	uint32_t c_variant;
 	uint32_t c_input_is_premult;
 	uint32_t c_green_tint;
+	uint32_t c_wireframe;
 };
 
 static void create_graphics_pipeline(struct vulkan_renderer *vr,
@@ -97,11 +98,13 @@ static void create_graphics_pipeline(struct vulkan_renderer *vr,
 		req->variant,
 		req->input_is_premult,
 		req->green_tint,
+		req->wireframe,
 	};
 	const VkSpecializationMapEntry fsc_entries[] = {
 		{ 0, offsetof(struct fs_specialization_consts, c_variant), sizeof(fsc.c_variant) },
 		{ 1, offsetof(struct fs_specialization_consts, c_input_is_premult), sizeof(fsc.c_input_is_premult) },
 		{ 2, offsetof(struct fs_specialization_consts, c_green_tint), sizeof(fsc.c_green_tint) },
+		{ 3, offsetof(struct fs_specialization_consts, c_wireframe), sizeof(fsc.c_wireframe) },
 	};
 	const VkSpecializationInfo fs_specialization = {
 		.mapEntryCount = ARRAY_LENGTH(fsc_entries),
@@ -215,7 +218,7 @@ static void create_graphics_pipeline(struct vulkan_renderer *vr,
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 		.depthClampEnable = VK_FALSE,
 		.rasterizerDiscardEnable = VK_FALSE,
-		.polygonMode = VK_POLYGON_MODE_FILL,
+		.polygonMode = req->wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL,
 		.lineWidth = 1.0f,
 		.cullMode = VK_CULL_MODE_NONE,
 		.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
@@ -341,12 +344,13 @@ create_pipeline_description_string(const struct vulkan_pipeline_requirements *re
 	int size;
 	char *str;
 
-	size = asprintf(&str, "%s tc, %s tex, %cpremult_in %cblend %cgreen_tint %cimmutable_sampler",
+	size = asprintf(&str, "%s tc, %s tex, %cpremult_in %cblend %cgreen_tint %cwireframe %cimmutable_sampler",
 			vulkan_shader_texcoord_input_to_string(req->texcoord_input),
 			vulkan_pipeline_texture_variant_to_string(req->variant),
 			req->input_is_premult ? '+' : '-',
 			req->blend ? '+' : '-',
 			req->green_tint ? '+' : '-',
+			req->wireframe ? '+' : '-',
 			req->has_immutable_sampler ? '+' : '-');
 
 	if (size < 0)
