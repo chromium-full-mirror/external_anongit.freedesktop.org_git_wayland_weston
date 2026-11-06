@@ -320,7 +320,6 @@ fixture_setup(struct weston_test_harness *harness, const struct setup_args *arg)
 
 	weston_ini_setup(&setup,
 		cfgln("[core]"),
-		cfgln("output-decorations=true"),
 		cfgln("color-management=true"),
 		cfgln("[output]"),
 		cfgln("name=headless"),
@@ -492,7 +491,7 @@ opaque_pixel_conversion(struct wet_testsuite_data *suite_data)
 	wl_surface_damage(surface, 0, 0, width, height);
 	wl_surface_commit(surface);
 
-	shot = capture_screenshot_of_output(client, NULL, NO_DECORATIONS);
+	shot = capture_screenshot_of_output(client, NULL);
 	test_assert_ptr_not_null(shot);
 
 	match = verify_image(shot->image, &vit, 0);
@@ -720,7 +719,7 @@ output_icc_alpha_blend(struct wet_testsuite_data *suite_data)
 	/* attach, damage, commit background window */
 	move_client(client, 0, 0);
 
-	shot = capture_screenshot_of_output(client, NULL, NO_DECORATIONS);
+	shot = capture_screenshot_of_output(client, NULL);
 	test_assert_ptr_not_null(shot);
 	match = verify_image(shot->image, &vit, 0);
 
@@ -742,43 +741,7 @@ output_icc_alpha_blend(struct wet_testsuite_data *suite_data)
 	return RESULT_OK;
 }
 
-/*
- * Test that output decorations have the expected colors.
- *
- * This is the only way to test input-to-output category of color
- * transformations. They are used only for output decorations and some other
- * debug-like features. The input color space is hardcoded to sRGB in the
- * compositor.
- *
- * Because the output decorations are drawn with Cairo, we do not have an
- * easy access to the ground-truth image and so do not check the results
- * against a reference formula.
- */
-static enum test_result_code
-output_icc_decorations(struct wet_testsuite_data *suite_data)
-{
-	int seq_no = get_test_fixture_index();
-	const struct setup_args *arg = &my_setup_args[seq_no];
-	struct verify_image_target vit = {
-		.ref.basename = "output-icc-decorations",
-		.ref.seq_no = arg->ref_image_index,
-	};
-	struct client *client;
-	bool match;
-
-	client = create_client();
-
-	match = verify_output_content(client, &vit, 0,
-				      client->output->name, INCLUDE_DECORATIONS);
-	test_assert_true(match);
-
-	client_destroy(client);
-
-	return RESULT_OK;
-}
-
 DECLARE_TEST_LIST(
 	TESTFN(opaque_pixel_conversion),
 	TESTFN(output_icc_alpha_blend),
-	TESTFN(output_icc_decorations),
 );

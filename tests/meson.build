@@ -129,10 +129,6 @@ tests = [
 		'suite': 'gles2',
 	},
 	{
-		'name': 'output-decorations',
-		'suite': 'gles2',
-	},
-	{
 		'name': 'output-transforms',
 		'suite': 'gles2',
 	},

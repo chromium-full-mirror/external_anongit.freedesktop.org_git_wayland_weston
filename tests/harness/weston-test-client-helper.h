@@ -228,11 +228,6 @@ struct rectangle {
 	int height;
 };
 
-enum screenshot_decoration_mode {
-	INCLUDE_DECORATIONS,
-	NO_DECORATIONS,
-};
-
 struct client *
 create_client(void);
 
@@ -356,8 +351,7 @@ pixman_image_t *
 load_image_from_png_no_cache(const char *fname);
 
 struct buffer *
-capture_screenshot_of_output(struct client *client, const char *output_name,
-			     enum screenshot_decoration_mode include_decorations);
+capture_screenshot_of_output(struct client *client, const char *output_name);
 
 struct buffer *
 client_capture_output(struct client *client,
@@ -422,8 +416,7 @@ bool
 verify_output_content(struct client *client,
 		      const struct verify_image_target *vit,
 		      int seq_no,
-		      const char *output_name,
-		      enum screenshot_decoration_mode include_decorations);
+		      const char *output_name);
 
 bool
 verify_screen_content(struct client *client,

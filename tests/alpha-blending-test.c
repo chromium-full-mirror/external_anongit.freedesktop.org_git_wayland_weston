@@ -385,7 +385,7 @@ alpha_blend(struct wet_testsuite_data *suite_data)
 	/* attach, damage, commit background window */
 	move_client(client, 0, 0);
 
-	shot = capture_screenshot_of_output(client, NULL, NO_DECORATIONS);
+	shot = capture_screenshot_of_output(client, NULL);
 	test_assert_ptr_not_null(shot);
 	match = verify_image(shot->image, &vit, 0);
 

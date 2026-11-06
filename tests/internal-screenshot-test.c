@@ -121,7 +121,7 @@ internal_screenshot(struct wet_testsuite_data *suite_data)
 
 	/* Take a snapshot.  Result will be in screenshot->wl_buffer. */
 	testlog("Taking a screenshot\n");
-	screenshot = capture_screenshot_of_output(client, NULL, NO_DECORATIONS);
+	screenshot = capture_screenshot_of_output(client, NULL);
 	test_assert_ptr_not_null(screenshot);
 
 	/* Load good reference image */

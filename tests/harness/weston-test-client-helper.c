@@ -1751,8 +1751,8 @@ client_capture_output(struct client *client,
  * repaint to provide the screenshot before this function returns. This
  * function is therefore both a server roundtrip and a wait for a repaint.
  *
- * The resulting buffer shall contain a copy of the framebuffer contents,
- * the output area only, that is, without borders (output decorations).
+ * The resulting buffer shall contain a copy of the framebuffer contents.
+ *
  * The shot is in output physical pixels, with the output scale and
  * orientation rather than scale=1 or orientation=normal. The pixel format
  * is ensured to be PIXMAN_a8r8g8b8.
@@ -1760,19 +1760,15 @@ client_capture_output(struct client *client,
  * @param client a client instance, as created by create_client()
  * @param output_name the name of the output, as specified by wl_output.name,
  * or NULL to use the client-defined output
- * @param include_decorations true if the screenshot should include output
- * decorations, or false if it should include just the client content
  * @returns A new buffer object, that should be freed with buffer_destroy().
  */
 struct buffer *
-capture_screenshot_of_output(struct client *client, const char *output_name,
-			     enum screenshot_decoration_mode include_decorations)
+capture_screenshot_of_output(struct client *client, const char *output_name)
 {
 	struct image_header ih;
 	struct buffer *shm;
 	struct buffer *buf;
 	struct output *output = NULL;
-	enum weston_capture_v1_source source;
 
 	if (output_name) {
 		struct output *output_iter;
@@ -1789,12 +1785,8 @@ capture_screenshot_of_output(struct client *client, const char *output_name,
 		output = client->output;
 	}
 
-	if (include_decorations == INCLUDE_DECORATIONS)
-		source = WESTON_CAPTURE_V1_SOURCE_FULL_FRAMEBUFFER;
-	else
-		source = WESTON_CAPTURE_V1_SOURCE_FRAMEBUFFER;
-
-	shm = client_capture_output(client, output, source,
+	shm = client_capture_output(client, output,
+				    WESTON_CAPTURE_V1_SOURCE_FRAMEBUFFER,
 				    CLIENT_BUFFER_TYPE_SHM);
 	ih = image_header_from(shm->image);
 
@@ -1911,8 +1903,6 @@ verify_image(pixman_image_t *shot,
  * \param seq_no See verify_image().
  * \param output_name the output name as specified by wl_output.name. If NULL,
  * this is the last wl_output advertised by wl_registry.
- * \param include_decorations true if the screenshot should include output
- * decorations, or false if it should include just the client content
  * \return True if the screen contents matches the reference image,
  * false otherwise.
  *
@@ -1922,14 +1912,12 @@ bool
 verify_output_content(struct client *client,
 		      const struct verify_image_target *vit,
 		      int seq_no,
-		      const char *output_name,
-		      enum screenshot_decoration_mode include_decorations)
+		      const char *output_name)
 {
 	struct buffer *shot;
 	bool match;
 
-	shot = capture_screenshot_of_output(client, output_name,
-					    include_decorations);
+	shot = capture_screenshot_of_output(client, output_name);
 	test_assert_ptr_not_null(shot);
 	match = verify_image(shot->image, vit, seq_no);
 	buffer_destroy(shot);
@@ -1957,7 +1945,7 @@ verify_screen_content(struct client *client,
 		      const struct verify_image_target *vit,
 		      int seq_no)
 {
-	return verify_output_content(client, vit, seq_no, NULL, NO_DECORATIONS);
+	return verify_output_content(client, vit, seq_no, NULL);
 }
 
 /**
