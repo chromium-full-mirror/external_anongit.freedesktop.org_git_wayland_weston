@@ -43,7 +43,6 @@
 #include "renderer-gl/gl-renderer.h"
 #include "renderer-pixman/pixman-renderer.h"
 #include "renderer-vulkan/vulkan-renderer.h"
-#include "renderer-borders.h"
 #include "shared/weston-drm-fourcc.h"
 #include "shared/weston-egl-ext.h"
 #include "shared/cairo-util.h"

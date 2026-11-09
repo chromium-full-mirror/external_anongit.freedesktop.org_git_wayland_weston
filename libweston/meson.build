@@ -251,23 +251,6 @@ dep_vertex_clipping = declare_dependency(
 	include_directories: include_directories('.')
 )
 
-lib_renderer_borders = static_library(
-	'renderer-borders',
-	'renderer-borders.c',
-	include_directories: common_inc,
-	dependencies: [
-		dep_lib_cairo_shared,
-		dep_egl, # for gl-renderer.h
-		deps_for_libweston_users,
-	],
-	build_by_default: false,
-	install: false
-)
-dep_lib_renderer_borders = declare_dependency(
-	link_with: lib_renderer_borders,
-	dependencies: dep_lib_cairo_shared
-)
-
 subdir('color-lcms')
 subdir('renderer-gl')
 subdir('renderer-noop')
