@@ -99,25 +99,10 @@ enum gl_debug_mode {
 	DEBUG_MODE_LAST,
 };
 
-enum gl_border_status {
-	BORDER_STATUS_CLEAN = 0,
-	BORDER_TOP_DIRTY = 1 << WESTON_RENDERER_BORDER_TOP,
-	BORDER_LEFT_DIRTY = 1 << WESTON_RENDERER_BORDER_LEFT,
-	BORDER_RIGHT_DIRTY = 1 << WESTON_RENDERER_BORDER_RIGHT,
-	BORDER_BOTTOM_DIRTY = 1 << WESTON_RENDERER_BORDER_BOTTOM,
-	BORDER_ALL_DIRTY = 0xf,
-};
-
 enum gl_renderbuffer_type {
 	RENDERBUFFER_WINDOW = 0,
 	RENDERBUFFER_BUFFER,
 	RENDERBUFFER_DMABUF,
-};
-
-struct gl_border_image {
-	int32_t width, height;
-	int32_t tex_width;
-	void *data;
 };
 
 /* Track buffers allocated by the window system for window-based outputs. */
@@ -142,7 +127,6 @@ struct gl_renderbuffer {
 	struct weston_output *output;
 	enum gl_renderbuffer_type type;
 	pixman_region32_t damage;
-	enum gl_border_status border_status;
 	bool stale;
 
 	GLuint fb;
@@ -158,18 +142,12 @@ struct gl_renderbuffer {
 };
 
 struct gl_output_state {
-	struct weston_size fb_size; /**< in pixels, including borders */
+	struct weston_size fb_size; /**< in pixels */
 	struct weston_geometry area; /**< composited area in pixels inside fb */
 
 	float y_flip;
 
 	EGLSurface egl_surface;
-
-	struct gl_border_image borders_pending[4];
-	struct gl_border_image borders_current[4];
-	enum gl_border_status border_status;
-	struct gl_texture_parameters borders_param[4];
-	GLuint borders_tex[4];
 
 	struct weston_matrix output_matrix;
 
@@ -765,7 +743,6 @@ gl_renderbuffer_init(struct gl_renderbuffer *renderbuffer,
 	renderbuffer->type = type;
 	pixman_region32_init(&renderbuffer->damage);
 	pixman_region32_copy(&renderbuffer->damage, &output->region);
-	renderbuffer->border_status = BORDER_ALL_DIRTY;
 	renderbuffer->fb = framebuffer;
 	renderbuffer->discarded_cb = discarded_cb;
 	renderbuffer->user_data = user_data;
@@ -896,7 +873,6 @@ gl_renderer_get_renderbuffer_window(struct weston_output *output)
 	if ((current_age == 0 || current_age - 1 > BUFFER_DAMAGE_COUNT) &&
 	    count >= max_buffers) {
 		pixman_region32_copy(&oldest_rb->damage, &output->region);
-		oldest_rb->border_status = BORDER_ALL_DIRTY;
 		oldest_rb->window.age = 0;
 		return oldest_rb;
 	}
@@ -1027,7 +1003,6 @@ gl_renderer_update_renderbuffers(struct weston_output *output,
 	wl_list_for_each(rb, &go->renderbuffer_list, link) {
 		if (!rb->stale) {
 			pixman_region32_union(&rb->damage, &rb->damage, damage);
-			rb->border_status |= go->border_status;
 		}
 	}
 
@@ -1417,13 +1392,6 @@ gl_renderer_do_read_pixels_async(struct gl_renderer *gr,
 }
 
 static void
-draw_output_borders(struct weston_output *output,
-		    enum gl_border_status border_status);
-
-static int
-output_has_borders(struct weston_output *output);
-
-static void
 repaint_views(struct weston_output *output, pixman_region32_t *damage);
 
 static void
@@ -1500,9 +1468,6 @@ capture_into_dmabuf(struct gl_renderbuffer *rb, GLuint fbo_dst,
 
 		go->output_matrix = saved_matrix;
 		go->y_flip = saved_y_flip;
-
-		if (output_has_borders(output))
-			draw_output_borders(output, BORDER_ALL_DIRTY);
 	}
 }
 
@@ -1993,79 +1958,6 @@ gl_shader_config_init_for_paint_node(struct gl_shader_config *sconf,
 		return prepare_textured_draw(sconf, pnode);
 }
 
-static int
-output_has_borders(struct weston_output *output)
-{
-	struct gl_output_state *go = get_output_state(output);
-
-	return go->borders_current[WESTON_RENDERER_BORDER_TOP].data ||
-	       go->borders_current[WESTON_RENDERER_BORDER_RIGHT].data ||
-	       go->borders_current[WESTON_RENDERER_BORDER_BOTTOM].data ||
-	       go->borders_current[WESTON_RENDERER_BORDER_LEFT].data;
-}
-
-static struct weston_geometry
-output_get_border_area(const struct gl_output_state *go,
-		       enum weston_renderer_border_side side)
-{
-	const struct weston_size *fb = &go->fb_size;
-	const struct weston_geometry *area = &go->area;
-
-	switch (side) {
-	case WESTON_RENDERER_BORDER_TOP:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = 0,
-			.width = fb->width,
-			.height = area->y
-		};
-	case WESTON_RENDERER_BORDER_LEFT:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = area->y,
-			.width = area->x,
-			.height = area->height
-		};
-	case WESTON_RENDERER_BORDER_RIGHT:
-		return (struct weston_geometry){
-			.x = area->x + area->width,
-			.y = area->y,
-			.width = fb->width - area->x - area->width,
-			.height = area->height
-		};
-	case WESTON_RENDERER_BORDER_BOTTOM:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = area->y + area->height,
-			.width = fb->width,
-			.height = fb->height - area->y - area->height
-		};
-	}
-
-	assert(0);
-	return (struct weston_geometry){};
-}
-
-static void
-output_get_border_damage(struct weston_output *output,
-			 enum gl_border_status border_status,
-			 pixman_region32_t *damage)
-{
-	struct gl_output_state *go = get_output_state(output);
-	unsigned side;
-
-	for (side = 0; side < 4; side++) {
-		struct weston_geometry g;
-
-		if (!(border_status & (1 << side)))
-			continue;
-
-		g = output_get_border_area(go, side);
-		pixman_region32_union_rect(damage, damage,
-					   g.x, g.y, g.width, g.height);
-	}
-}
-
 /**
  * Given a region in Weston's (top-left-origin) global co-ordinate space,
  * translate it to the co-ordinate space used by GL for our output
@@ -2073,20 +1965,14 @@ output_get_border_damage(struct weston_output *output,
  * translating for output offset within the global co-ordinate space,
  * multiplying by output scale to get buffer rather than logical size.
  *
- * Finally, if borders are drawn around the output, we translate the area
- * to account for the border region around the outside, and add any
- * damage if the borders have been redrawn.
- *
  * @param output The output whose co-ordinate space we are after
  * @param global_region The affected region in global co-ordinate space
- * @param border_status The affected borders
  * @param[out] rects quads in {x,y,w,h} order; caller must free
  * @param[out] nrects Number of quads (4x number of co-ordinates)
  */
 static void
 pixman_region_to_egl(struct weston_output *output,
 		     struct pixman_region32 *global_region,
-		     enum gl_border_status border_status,
 		     EGLint **rects,
 		     EGLint *nrects)
 {
@@ -2102,15 +1988,6 @@ pixman_region_to_egl(struct weston_output *output,
 	weston_region_global_to_output(&transformed,
 				       output,
 				       global_region);
-
-	/* If we have borders drawn around the output, shift our output damage
-	 * to account for borders being drawn around the outside, adding any
-	 * damage resulting from borders being redrawn. */
-	if (output_has_borders(output)) {
-		pixman_region32_translate(&transformed,
-					  go->area.x, go->area.y);
-		output_get_border_damage(output, border_status, &transformed);
-	}
 
 	/* Convert from a Pixman region into {x,y,w,h} quads, potentially
 	 * flipping in the Y axis to account for GL's lower-left-origin
@@ -2674,8 +2551,7 @@ clear_region(struct gl_renderer *gr, struct weston_paint_node *pnode,
 	float r, g, b, a;
 	int i;
 
-	pixman_region_to_egl(output, repaint, BORDER_STATUS_CLEAN,
-			     &rects, &nrects);
+	pixman_region_to_egl(output, repaint, &rects, &nrects);
 	assert(nrects > 0);
 
 	/* We must be either fully transparent - punching a hole for an
@@ -2972,158 +2848,6 @@ update_wireframe_tex(struct gl_renderer *gr,
 }
 
 static void
-update_borders_tex(struct gl_renderer *gr,
-		   struct gl_output_state *go)
-{
-	WESTON_TRACE_FUNC();
-	/*
-	 * pending->data is a native-endian CAIRO_FORMAT_ARGB32 surface
-	 * uploaded as GL_RGBA/GL_UNSIGNED_BYTE, so the byte order the shader
-	 * samples differs per host. Swizzle it back.
-	 */
-#if __BYTE_ORDER == __LITTLE_ENDIAN
-	GLint swizzles[] = { GL_BLUE, GL_GREEN, GL_RED, GL_ALPHA };
-#else
-	GLint swizzles[] = { GL_GREEN, GL_BLUE, GL_ALPHA, GL_RED };
-#endif
-	int i;
-
-	for (i = 0; i < 4; i++) {
-		struct gl_border_image *current = &go->borders_current[i];
-		struct gl_border_image *pending = &go->borders_pending[i];
-		void *p;
-
-		if (!(go->border_status & (1 << i)))
-			continue;
-
-		if (pending->tex_width != current->tex_width ||
-		    pending->height != current->height) {
-			if (go->borders_tex[i])
-				gl_texture_fini(&go->borders_tex[i]);
-
-			gl_texture_2d_init(gr, 1, GL_RGBA8, pending->tex_width,
-					   pending->height,
-					   &go->borders_tex[i],
-					   NULL);
-			gl_texture_parameters_init(gr, &go->borders_param[i],
-						   GL_TEXTURE_2D, NULL, NULL,
-						   swizzles, false);
-		}
-
-		/* Default output borders and borders explicitly set to NULL by
-		 * backends are filled with transparent pixels. */
-		glBindTexture(GL_TEXTURE_2D, go->borders_tex[i]);
-		if (pending->data) {
-			gl_texture_2d_store(gr, 0, 0, 0, pending->tex_width,
-					    pending->height, GL_RGBA,
-					    GL_UNSIGNED_BYTE, pending->data);
-		} else {
-			p = xzalloc(pending->tex_width * pending->height * 4);
-			gl_texture_2d_store(gr, 0, 0, 0, pending->tex_width,
-					    pending->height, GL_RGBA,
-					    GL_UNSIGNED_BYTE, p);
-			free(p);
-		}
-
-		*current = *pending;
-	}
-}
-
-static void
-draw_output_border_texture(struct gl_renderer *gr,
-			   struct gl_output_state *go,
-			   struct gl_shader_config *sconf,
-			   enum weston_renderer_border_side side,
-			   int32_t x, int32_t y,
-			   int32_t width, int32_t height)
-{
-	WESTON_TRACE_FUNC();
-	struct gl_border_image *img = &go->borders_current[side];
-	static GLushort indices [] = { 0, 1, 3, 3, 1, 2 };
-
-	sconf->input_tex = &go->borders_tex[side];
-	sconf->input_param = &go->borders_param[side];
-	sconf->input_num = 1;
-
-	gl_log_paint_node(gr, "\t\tdrawing output border texture\n");
-	gl_renderer_use_program(gr, NULL, sconf);
-
-	GLfloat texcoord[] = {
-		0.0f, 0.0f,
-		(GLfloat)img->width / (GLfloat)img->tex_width, 0.0f,
-		(GLfloat)img->width / (GLfloat)img->tex_width, 1.0f,
-		0.0f, 1.0f,
-	};
-
-	GLfloat position[] = {
-		x, y,
-		x + width, y,
-		x + width, y + height,
-		x, y + height
-	};
-
-	glVertexAttribPointer(SHADER_ATTRIB_LOC_POSITION, 2, GL_FLOAT, GL_FALSE,
-			      0, position);
-	glVertexAttribPointer(SHADER_ATTRIB_LOC_TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-			      0, texcoord);
-	glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, indices);
-}
-
-static void
-draw_output_borders(struct weston_output *output,
-		    enum gl_border_status border_status)
-{
-	WESTON_TRACE_FUNC();
-	struct gl_shader_config sconf = {
-		.req = {
-			.variant = SHADER_VARIANT_RGBA,
-			.input_is_premult = true,
-		},
-		.paint_node_alpha = 1.0f,
-	};
-	struct weston_color_transform *ctransf;
-	struct gl_output_state *go = get_output_state(output);
-	struct gl_renderer *gr = get_renderer(output->compositor);
-	const struct weston_size *fb = &go->fb_size;
-	unsigned side;
-
-	if (border_status == BORDER_STATUS_CLEAN)
-		return; /* Clean. Nothing to do. */
-
-	ctransf = output->color_outcome->from_sRGB_to_output;
-	if (!gl_shader_config_set_color_transform(gr, &sconf, ctransf)) {
-		weston_log("GL-renderer: %s failed to generate a color transformation.\n", __func__);
-		return;
-	}
-
-	set_blend_state(gr, NULL, false);
-	glViewport(0, 0, fb->width, fb->height);
-
-	weston_matrix_init(&sconf.projection);
-	weston_matrix_translate(&sconf.projection,
-				-fb->width / 2.0, -fb->height / 2.0, 0);
-	weston_matrix_scale(&sconf.projection,
-			    2.0 / fb->width, go->y_flip * 2.0 / fb->height, 1);
-
-	glEnableVertexAttribArray(SHADER_ATTRIB_LOC_POSITION);
-	glEnableVertexAttribArray(SHADER_ATTRIB_LOC_TEXCOORD);
-
-	for (side = 0; side < 4; side++) {
-		struct weston_geometry g;
-
-		if (!(border_status & (1 << side)))
-			continue;
-
-		g = output_get_border_area(go, side);
-		draw_output_border_texture(gr, go, &sconf, side,
-					   g.x, g.y, g.width, g.height);
-	}
-
-	glDisableVertexAttribArray(SHADER_ATTRIB_LOC_TEXCOORD);
-	glDisableVertexAttribArray(SHADER_ATTRIB_LOC_POSITION);
-}
-
-static void
 blit_shadow_to_output(struct weston_output *output,
 		      pixman_region32_t *output_damage)
 {
@@ -3310,8 +3034,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 	/* Update dirty textures. */
 	if (gr->wireframe_dirty)
 		update_wireframe_tex(gr, &go->area);
-	if (go->border_status != BORDER_STATUS_CLEAN)
-		update_borders_tex(gr, go);
 
 	/* Some of the debug modes need an entire repaint to make sure that we
 	 * clear any debug left over on this buffer. This precludes the use of
@@ -3339,8 +3061,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 
 		/* For partial_update, we need to pass the region which has
 		 * changed since we last rendered into this specific buffer. */
-		pixman_region_to_egl(output, &rb->damage, rb->border_status,
-				     &egl_rects, &n_egl_rects);
+		pixman_region_to_egl(output, &rb->damage, &egl_rects, &n_egl_rects);
 		gr->set_damage_region(gr->egl_display, go->egl_surface,
 				      egl_rects, n_egl_rects);
 		free(egl_rects);
@@ -3361,8 +3082,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 	} else {
 		repaint_views(output, &rb->damage);
 	}
-
-	draw_output_borders(output, rb->border_status);
 
 	gl_renderer_do_capture_tasks(gr, output, rb,
 				     WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER);
@@ -3388,7 +3107,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 			 * which has changed since the previous SwapBuffers on this
 			 * surface - this is output_damage. */
 			pixman_region_to_egl(output, output_damage,
-					     go->border_status,
 					     &egl_rects, &n_egl_rects);
 			ret = gr->swap_buffers_with_damage(gr->egl_display,
 							   go->egl_surface,
@@ -3450,8 +3168,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 	}
 
 	pixman_region32_clear(&rb->damage);
-	rb->border_status = BORDER_STATUS_CLEAN;
-	go->border_status = BORDER_STATUS_CLEAN;
 	gr->wireframe_dirty = false;
 
 	gl_renderer_garbage_collect_programs(gr);
@@ -4901,7 +4617,6 @@ gl_renderer_output_create(struct weston_output *output,
 {
 	struct gl_renderer *gr = get_renderer(output->compositor);
 	struct gl_output_state *go;
-	int i;
 
 	assert(!get_output_state(output));
 
@@ -4915,14 +4630,6 @@ gl_renderer_output_create(struct weston_output *output,
 	if (!setup_shader_blending_or_shadow(gr, output, go)) {
 		free(go);
 		return -1;
-	}
-
-	go->border_status = BORDER_ALL_DIRTY;
-	for (i = 0; i < 4; i++) {
-		go->borders_pending[i].width = 1;
-		go->borders_pending[i].height = 1;
-		go->borders_pending[i].tex_width = 1;
-		go->borders_pending[i].data = NULL;
 	}
 
 	if (gl_features_has(gr, FEATURE_GPU_TIMELINE))
@@ -5076,13 +4783,8 @@ gl_renderer_output_destroy(struct weston_output *output)
 {
 	struct gl_renderer *gr = get_renderer(output->compositor);
 	struct gl_output_state *go = get_output_state(output);
-	int side;
 
 	assert(go);
-
-	for (side = 0; side < 4; side++)
-		if (go->borders_tex[side])
-			gl_texture_fini(&go->borders_tex[side]);
 
 	if (shadow_exists(go))
 		gl_fbo_texture_fini(&go->shadow_fb, &go->shadow_tex);
