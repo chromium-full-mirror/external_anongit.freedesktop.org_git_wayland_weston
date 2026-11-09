@@ -767,10 +767,6 @@ drm_output_init_vulkan(struct drm_output *output, struct drm_backend *b)
 		return -1;
 
 	const struct vulkan_renderer_surfaceless_options options = {
-		.area.x = 0,
-		.area.y = 0,
-		.area.width = mode->width,
-		.area.height = mode->height,
 		.fb_size.width = mode->width,
 		.fb_size.height = mode->height,
 	};

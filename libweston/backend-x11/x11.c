@@ -1154,10 +1154,6 @@ x11_output_enable(struct weston_output *base)
 		struct vulkan_renderer_surface_options options = {
 			.formats = b->formats,
 			.formats_count = b->formats_count,
-			.area.x = 0,
-			.area.y = 0,
-			.area.width = mode->width,
-			.area.height = mode->height,
 			.fb_size.width = mode->width,
 			.fb_size.height = mode->height,
 		};

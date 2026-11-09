@@ -666,8 +666,6 @@ wayland_output_init_vulkan_renderer(struct wayland_output *output)
 	struct vulkan_renderer_surface_options options = {
 		.formats = b->formats,
 		.formats_count = b->formats_count,
-		.area.width = mode->width,
-		.area.height = mode->height,
 		.fb_size.width = mode->width,
 		.fb_size.height = mode->height,
 	};

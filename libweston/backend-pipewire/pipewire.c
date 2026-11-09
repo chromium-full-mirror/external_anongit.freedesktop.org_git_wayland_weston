@@ -360,15 +360,8 @@ pipewire_output_enable_vulkan(struct pipewire_output *output)
 		output->base.current_mode->width,
 		output->base.current_mode->height
 	};
-	const struct weston_geometry area = {
-		.x = 0,
-		.y = 0,
-		.width = fb_size.width,
-		.height = fb_size.height
-	};
 	const struct vulkan_renderer_surfaceless_options options = {
 		.fb_size = fb_size,
-		.area = area,
 	};
 
 	return renderer->vulkan->output_surfaceless_create(&output->base, &options);

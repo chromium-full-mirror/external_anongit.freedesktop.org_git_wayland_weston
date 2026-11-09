@@ -150,7 +150,6 @@ enum vulkan_output_type {
 
 struct vulkan_output_state {
 	struct weston_size fb_size; /**< in pixels */
-	struct weston_geometry area; /**< composited area in pixels inside fb */
 
 	struct weston_matrix output_matrix;
 
@@ -1496,9 +1495,6 @@ vulkan_renderer_do_capture_tasks(struct vulkan_renderer *vr,
 
 	switch (source) {
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER:
-		pixel_format = vo->pixel_format;
-		rect = vo->area;
-		break;
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER:
 		pixel_format = vo->pixel_format;
 		rect.x = 0;
@@ -2508,11 +2504,11 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	/* Calculate the global matrix */
 	vo->output_matrix = output->matrix;
 	weston_matrix_translate(&vo->output_matrix,
-				-(vo->area.width / 2.0),
-				-(vo->area.height / 2.0), 0);
+				-(vo->fb_size.width / 2.0),
+				-(vo->fb_size.height / 2.0), 0);
 	weston_matrix_scale(&vo->output_matrix,
-			    2.0 / vo->area.width,
-			    2.0 / vo->area.height, 1);
+			    2.0 / vo->fb_size.width,
+			    2.0 / vo->fb_size.height, 1);
 
 	struct vulkan_renderer_image *im;
 	struct vulkan_renderbuffer *rb;
@@ -2585,10 +2581,10 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	vk_debug_label_begin(vr, cmd_buffer, "output %s repaint", output->name);
 
 	const VkViewport viewport = {
-		.x = vo->area.x,
-		.y = vo->area.y,
-		.width = vo->area.width,
-		.height = vo->area.height,
+		.x = 0,
+		.y = 0,
+		.width = vo->fb_size.width,
+		.height = vo->fb_size.height,
 		.minDepth = 0.0f,
 		.maxDepth = 1.0f,
 	};
@@ -2717,8 +2713,8 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 						       rb->damage.extents);
 
 		struct weston_geometry rect = {
-			.x = vo->area.x + extents.x1,
-			.y = vo->area.y + extents.y1,
+			.x = extents.x1,
+			.y = extents.y1,
 			.width = extents.x2 - extents.x1,
 			.height = extents.y2 - extents.y1,
 		};
@@ -2727,10 +2723,10 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 		 * not just rb->damage, so the full area needs to be read back. */
 		if (wireframe_debug) {
 			rect = (struct weston_geometry) {
-				.x = vo->area.x,
-				.y = vo->area.y,
-				.width = vo->area.width,
-				.height = vo->area.height,
+				.x = 0,
+				.y = 0,
+				.width = vo->fb_size.width,
+				.height = vo->fb_size.height,
 			};
 		}
 
@@ -3768,14 +3764,11 @@ vulkan_renderer_resize_output(struct weston_output *output,
 	assert(vo->output_type == VULKAN_OUTPUT_SWAPCHAIN ||
 	       vo->output_type == VULKAN_OUTPUT_HEADLESS);
 
-	check_compositing_area(fb_size, area);
-
 	vo->fb_size = *fb_size;
-	vo->area = *area;
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  area->width, area->height,
+					  fb_size->width, fb_size->height,
 					  vo->pixel_format,
 					  NULL);
 
@@ -4031,8 +4024,7 @@ vulkan_renderer_output_window_create_swapchain(struct weston_output *output,
 
 static int
 vulkan_renderer_create_output_state(struct weston_output *output,
-				    const struct weston_size *fb_size,
-				    const struct weston_geometry *area)
+				    const struct weston_size *fb_size)
 {
 	struct vulkan_output_state *vo;
 
@@ -4049,10 +4041,7 @@ vulkan_renderer_create_output_state(struct weston_output *output,
 
 	output->renderer_state = vo;
 
-	check_compositing_area(fb_size, area);
-
 	vo->fb_size = *fb_size;
-	vo->area = *area;
 
 	vo->render_fence_fd = -1;
 
@@ -4062,7 +4051,6 @@ vulkan_renderer_create_output_state(struct weston_output *output,
 static int
 vulkan_renderer_create_output_frames(struct weston_output *output,
 				     const struct weston_size *fb_size,
-				     const struct weston_geometry *area,
 				     uint32_t num_frames)
 {
 	struct weston_compositor *ec = output->compositor;
@@ -4196,10 +4184,9 @@ vulkan_renderer_output_surface_create(struct weston_output *output,
 {
 	int ret;
 	const struct weston_size *fb_size = &options->fb_size;
-	const struct weston_geometry *area = &options->area;
 	const struct pixel_format_info *pixel_format = options->formats[0];
 
-	ret = vulkan_renderer_create_output_state(output, fb_size, area);
+	ret = vulkan_renderer_create_output_state(output, fb_size);
 	if (ret < 0)
 		return -1;
 
@@ -4212,7 +4199,7 @@ vulkan_renderer_output_surface_create(struct weston_output *output,
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  area->width, area->height,
+					  fb_size->width, fb_size->height,
 					  vo->pixel_format,
 					  NULL);
 
@@ -4222,7 +4209,7 @@ vulkan_renderer_output_surface_create(struct weston_output *output,
 					  vo->pixel_format,
 					  NULL);
 
-	vulkan_renderer_create_output_frames(output, fb_size, area, MAX_CONCURRENT_FRAMES);
+	vulkan_renderer_create_output_frames(output, fb_size, MAX_CONCURRENT_FRAMES);
 
 	return 0;
 }
@@ -4241,9 +4228,8 @@ vulkan_renderer_output_surfaceless_create(struct weston_output *output,
 	const VkFormat format = pixel_format->vulkan_format;
 	int ret;
 	const struct weston_size *fb_size = &options->fb_size;
-	const struct weston_geometry *area = &options->area;
 
-	ret = vulkan_renderer_create_output_state(output, &options->fb_size, &options->area);
+	ret = vulkan_renderer_create_output_state(output, &options->fb_size);
 	if (ret < 0)
 		return -1;
 
@@ -4255,7 +4241,7 @@ vulkan_renderer_output_surfaceless_create(struct weston_output *output,
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  area->width, area->height,
+					  fb_size->width, fb_size->height,
 					  vo->pixel_format,
 					  NULL);
 
@@ -4265,7 +4251,7 @@ vulkan_renderer_output_surfaceless_create(struct weston_output *output,
 					  vo->pixel_format,
 					  NULL);
 
-	vulkan_renderer_create_output_frames(output, fb_size, area, MAX_CONCURRENT_FRAMES);
+	vulkan_renderer_create_output_frames(output, fb_size, MAX_CONCURRENT_FRAMES);
 
 	return 0;
 }

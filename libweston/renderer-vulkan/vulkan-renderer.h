@@ -57,7 +57,6 @@ struct vulkan_renderer_display_options {
 struct vulkan_renderer_surface_options {
 	unsigned int num_gbm_bos;
 	struct weston_size fb_size;
-	struct weston_geometry area;
 	const struct pixel_format_info **formats;
 	unsigned formats_count;
 
@@ -72,10 +71,8 @@ struct vulkan_renderer_surface_options {
 };
 
 struct vulkan_renderer_surfaceless_options {
-	/** Size of the framebuffer in pixels, including borders */
+	/** Size of the framebuffer in pixels */
 	struct weston_size fb_size;
-	/** Area inside the framebuffer in pixels for composited content */
-	struct weston_geometry area;
 };
 
 struct vulkan_renderer_interface {

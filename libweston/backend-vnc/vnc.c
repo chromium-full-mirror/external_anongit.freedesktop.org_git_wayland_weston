@@ -909,10 +909,6 @@ vnc_output_enable(struct weston_output *base)
 	}
 	case WESTON_RENDERER_VULKAN: {
 		const struct vulkan_renderer_surfaceless_options options = {
-			.area = {
-				.width = output->base.current_mode->width,
-				.height = output->base.current_mode->height,
-			},
 			.fb_size = {
 				.width = output->base.current_mode->width,
 				.height = output->base.current_mode->height,
