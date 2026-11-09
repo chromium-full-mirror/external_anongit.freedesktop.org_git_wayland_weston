@@ -35,9 +35,6 @@ enum weston_output_capture_source {
 	/** framebuffer desktop area */
 	WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
 
-	/** complete framebuffer, including borders if any */
-	WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER,
-
 	/** blending buffer, potentially light-linear */
 	WESTON_OUTPUT_CAPTURE_SOURCE_BLENDING,
 };

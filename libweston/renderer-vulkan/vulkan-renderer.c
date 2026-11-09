@@ -1495,7 +1495,6 @@ vulkan_renderer_do_capture_tasks(struct vulkan_renderer *vr,
 
 	switch (source) {
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER:
-	case WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER:
 		pixel_format = vo->pixel_format;
 		rect.x = 0;
 		rect.y = 0;
@@ -2698,8 +2697,6 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 
 	vulkan_renderer_do_capture_tasks(vr, im->image, expected_layout, output,
 					 WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER);
-	vulkan_renderer_do_capture_tasks(vr, im->image, expected_layout, output,
-					 WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER);
 
 	if (rb->buffer) {
 		uint32_t *pixels = rb->buffer;
@@ -3771,12 +3768,6 @@ vulkan_renderer_resize_output(struct weston_output *output,
 					  vo->pixel_format,
 					  NULL);
 
-	weston_output_update_capture_info(output,
-					  WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER,
-					  fb_size->width, fb_size->height,
-					  vo->pixel_format,
-					  NULL);
-
 	if (!vulkan_renderer_discard_renderbuffers(vo, false))
 		return false;
 
@@ -4202,12 +4193,6 @@ vulkan_renderer_output_surface_create(struct weston_output *output,
 					  vo->pixel_format,
 					  NULL);
 
-	weston_output_update_capture_info(output,
-					  WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER,
-					  fb_size->width, fb_size->height,
-					  vo->pixel_format,
-					  NULL);
-
 	vulkan_renderer_create_output_frames(output, fb_size, MAX_CONCURRENT_FRAMES);
 
 	return 0;
@@ -4240,12 +4225,6 @@ vulkan_renderer_output_surfaceless_create(struct weston_output *output,
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  fb_size->width, fb_size->height,
-					  vo->pixel_format,
-					  NULL);
-
-	weston_output_update_capture_info(output,
-					  WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER,
 					  fb_size->width, fb_size->height,
 					  vo->pixel_format,
 					  NULL);

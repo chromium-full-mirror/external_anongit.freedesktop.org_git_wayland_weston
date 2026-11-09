@@ -1484,7 +1484,6 @@ gl_renderer_do_capture_tasks(struct gl_renderer *gr,
 
 	switch (source) {
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER:
-	case WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER:
 		format = gr->read_pixels_base_format;
 		rect.x = 0;
 		rect.y = 0;
@@ -3064,8 +3063,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 
 	gl_renderer_do_capture_tasks(gr, output, rb,
 				     WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER);
-	gl_renderer_do_capture_tasks(gr, output, rb,
-				     WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER);
 	wl_signal_emit(&output->frame_signal, output_damage);
 
 	timeline_end_render_query(gr, go);
@@ -4413,12 +4410,6 @@ gl_renderer_resize_output(struct weston_output *output,
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  fb_size->width, fb_size->height,
-					  gr->read_pixels_base_format,
-					  NULL);
-
-	weston_output_update_capture_info(output,
-					  WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER,
 					  fb_size->width, fb_size->height,
 					  gr->read_pixels_base_format,
 					  NULL);
