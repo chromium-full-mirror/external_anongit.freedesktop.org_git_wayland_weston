@@ -132,8 +132,8 @@ struct weston_renderer {
 	 *
 	 * This function creates a renderbuffer of the requested format. The
 	 * renderer can then use it to repaint the \c output into the specified
-	 * destination \c buffer, which must be the same size as the \c output
-	 * (including borders), or into an internal buffer if \c NULL.
+	 * destination \c buffer, which must be the same size as the \c output,
+	 * or into an internal buffer if \c NULL.
 	 *
 	 * Backends should provide a \c discarded_cb callback in order to
 	 * properly handle renderbuffer lifetime.
@@ -160,8 +160,7 @@ struct weston_renderer {
 	 *
 	 * This function creates a renderbuffer from a DMABUF. The renderer can
 	 * then use it to repaint the output into the specified destination \c
-	 * dmabuf, which must be the same size as the \c output (including
-	 * borders).
+	 * dmabuf, which must be the same size as the \c output.
 	 *
 	 * Backends should provide a \c discarded_cb callback in order to
 	 * properly handle renderbuffer lifetime.
