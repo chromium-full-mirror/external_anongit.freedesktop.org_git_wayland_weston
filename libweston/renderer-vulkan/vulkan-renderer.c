@@ -4024,77 +4024,6 @@ vulkan_renderer_can_render_straight_alpha(struct weston_compositor *wc)
 	return false;
 }
 
-static void
-vulkan_renderer_output_destroy_border(struct weston_output *output,
-				      enum weston_renderer_border_side side)
-{
-	struct vulkan_output_state *vo = get_output_state(output);
-	struct vulkan_renderer *vr = get_renderer(output->compositor);
-
-	// Wait idle here is bad, but this is only resize/refocus
-	// and not on drm-backend
-	VkResult result;
-	result = vkQueueWaitIdle(vr->queue);
-	check_vk_success(result, "vkQueueWaitIdle");
-
-	struct vulkan_border_image *border = &vo->borders[side];
-
-	vkDestroyImageView(vr->dev, border->image_view, NULL);
-	destroy_sampler(vr->dev, border->sampler);
-	destroy_texture_image(vr, &border->texture);
-}
-
-static void
-vulkan_renderer_output_set_border(struct weston_output *output,
-				  enum weston_renderer_border_side side,
-				  int32_t width, int32_t height,
-				  int32_t tex_width, unsigned char *data)
-{
-	struct vulkan_output_state *vo = get_output_state(output);
-	struct vulkan_renderer *vr = get_renderer(output->compositor);
-
-	if (vo->borders[side].width != width ||
-	    vo->borders[side].height != height)
-		/* In this case, we have to blow everything and do a full
-		 * repaint. */
-		vo->border_status |= BORDER_ALL_DIRTY;
-
-	struct vulkan_border_image *border = &vo->borders[side];
-
-	if (border->data != NULL)
-		vulkan_renderer_output_destroy_border(output, side);
-
-	if (data == NULL) {
-		width = 0;
-		height = 0;
-	}
-
-	border->width = width;
-	border->height = height;
-	border->tex_width = tex_width;
-	border->data = data;
-	vo->border_status |= 1 << side;
-
-	if (data == NULL)
-		return;
-
-	const uint32_t drm_format = DRM_FORMAT_ARGB8888;
-	const struct pixel_format_info *pixel_format = pixel_format_get_info(drm_format);
-	uint32_t pitch = tex_width;
-	char debug_name[128];
-
-	snprintf(debug_name, sizeof(debug_name), "output %s border %d",
-		 output->name, side);
-
-	create_texture_image(vr, &border->texture, pixel_format, tex_width, height, pitch, debug_name);
-	create_image_view(vr, border->texture.image, pixel_format->vulkan_format,
-			  &border->image_view, debug_name);
-	create_texture_sampler(vr, &border->sampler, VK_FILTER_NEAREST);
-
-	update_texture_image_all(vr, &border->texture, VK_IMAGE_LAYOUT_UNDEFINED,
-				 pixel_format, tex_width, height, pitch, data);
-}
-
 static bool
 vulkan_renderer_resize_output(struct weston_output *output,
 			      const struct weston_size *fb_size,
@@ -5404,7 +5333,6 @@ vulkan_renderer_display_create(struct weston_compositor *ec,
 	vr->base.destroy = vulkan_renderer_destroy;
 	vr->base.buffer_init = vulkan_renderer_buffer_init;
 	vr->base.can_render_straight_alpha = vulkan_renderer_can_render_straight_alpha;
-	vr->base.output_set_border = vulkan_renderer_output_set_border,
 	vr->base.type = WESTON_RENDERER_VULKAN;
 
 	weston_drm_format_array_init(&vr->supported_formats);
