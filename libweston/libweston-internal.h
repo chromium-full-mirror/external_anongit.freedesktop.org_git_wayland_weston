@@ -79,13 +79,6 @@ struct linux_dmabuf_memory {
 	void (*destroy)(struct linux_dmabuf_memory *dmabuf);
 };
 
-enum weston_renderer_border_side {
-	WESTON_RENDERER_BORDER_TOP = 0,
-	WESTON_RENDERER_BORDER_LEFT = 1,
-	WESTON_RENDERER_BORDER_RIGHT = 2,
-	WESTON_RENDERER_BORDER_BOTTOM = 3,
-};
-
 struct weston_renderer {
 	void (*repaint_output)(struct weston_output *output,
 			       pixman_region32_t *output_damage,
