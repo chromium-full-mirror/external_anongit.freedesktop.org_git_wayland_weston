@@ -3976,8 +3976,6 @@ load_headless_backend(struct weston_compositor *c,
 				       false);
 	weston_config_section_get_bool(section, "use-vulkan", &force_vulkan,
 				       false);
-	weston_config_section_get_bool(section, "output-decorations", &config.decorate,
-				       false);
 	weston_config_section_get_bool(section, "output-straight-alpha", &output_straight_alpha,
 				       false);
 

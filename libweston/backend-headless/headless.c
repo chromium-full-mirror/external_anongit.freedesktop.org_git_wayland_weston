@@ -62,9 +62,6 @@ struct headless_backend {
 
 	struct weston_seat fake_seat;
 
-	bool decorate;
-	struct theme *theme;
-
 	const struct pixel_format_info **formats;
 	unsigned int formats_count;
 
@@ -86,9 +83,6 @@ struct headless_output {
 	struct weston_mode mode;
 	struct wl_event_source *finish_frame_timer;
 	weston_renderbuffer_t renderbuffer;
-
-	struct frame *frame;
-	struct weston_renderer_borders borders;
 };
 
 static const uint32_t headless_formats[] = {
@@ -145,18 +139,6 @@ finish_frame_handler(void *data)
 	return 1;
 }
 
-static void
-headless_output_update_renderer_border(struct headless_output *output)
-{
-	if (!output->frame)
-		return;
-	if (!(frame_status(output->frame) & FRAME_STATUS_REPAINT))
-		return;
-
-	weston_renderer_borders_update(&output->borders, output->frame,
-				       &output->base);
-}
-
 static int
 headless_output_repaint(struct weston_output *output_base)
 {
@@ -167,8 +149,6 @@ headless_output_repaint(struct weston_output *output_base)
 	assert(output);
 
 	ec = output->base.compositor;
-
-	headless_output_update_renderer_border(output);
 
 	pixman_region32_init(&damage);
 
@@ -190,16 +170,9 @@ headless_output_disable_gl(struct headless_output *output)
 	struct weston_compositor *compositor = output->base.compositor;
 	const struct weston_renderer *renderer = compositor->renderer;
 
-	weston_renderer_borders_fini(&output->borders, &output->base);
-
 	renderer->destroy_renderbuffer(output->renderbuffer);
 	output->renderbuffer = NULL;
 	renderer->gl->output_destroy(&output->base);
-
-	if (output->frame) {
-		frame_destroy(output->frame);
-		output->frame = NULL;
-	}
 }
 
 static void
@@ -208,16 +181,9 @@ headless_output_disable_vulkan(struct headless_output *output)
 	struct weston_compositor *compositor = output->base.compositor;
 	const struct weston_renderer *renderer = compositor->renderer;
 
-	weston_renderer_borders_fini(&output->borders, &output->base);
-
 	renderer->destroy_renderbuffer(output->renderbuffer);
 	output->renderbuffer = NULL;
 	renderer->vulkan->output_destroy(&output->base);
-
-	if (output->frame) {
-		frame_destroy(output->frame);
-		output->frame = NULL;
-	}
 }
 
 static void
@@ -274,7 +240,6 @@ headless_output_destroy(struct weston_output *base)
 	headless_output_disable(&output->base);
 	weston_output_release(&output->base);
 
-	assert(!output->frame);
 	free(output);
 }
 
@@ -284,40 +249,17 @@ headless_output_enable_gl(struct headless_output *output)
 	struct headless_backend *b = output->backend;
 	const struct weston_renderer *renderer = b->compositor->renderer;
 	const struct weston_mode *mode = output->base.current_mode;
-	struct gl_renderer_fbo_options options = { 0 };
-
-	if (b->decorate) {
-		/*
-		 * Start with a dummy exterior size and then resize, because
-		 * there is no frame_create() with interior size.
-		 */
-		output->frame = frame_create(b->theme, 100, 100,
-					     FRAME_BUTTON_CLOSE, NULL, NULL);
-		if (!output->frame) {
-			weston_log("failed to create frame for output\n");
-			return -1;
-		}
-		frame_resize_inside(output->frame, mode->width, mode->height);
-
-		options.fb_size.width = frame_width(output->frame);
-		options.fb_size.height = frame_height(output->frame);
-		frame_interior(output->frame, &options.area.x, &options.area.y,
-			       &options.area.width, &options.area.height);
-	} else {
-		options.area.x = 0;
-		options.area.y = 0;
-		options.area.width = mode->width;
-		options.area.height = mode->height;
-		options.fb_size.width = mode->width;
-		options.fb_size.height = mode->height;
-	}
+	struct gl_renderer_fbo_options options = {
+		.area.x = 0,
+		.area.y = 0,
+		.area.width = mode->width,
+		.area.height = mode->height,
+		.fb_size.width = mode->width,
+		.fb_size.height = mode->height,
+	};
 
 	if (renderer->gl->output_fbo_create(&output->base, &options) < 0) {
 		weston_log("failed to create gl renderer output state\n");
-		if (output->frame) {
-			frame_destroy(output->frame);
-			output->frame = NULL;
-		}
 		return -1;
 	}
 
@@ -341,40 +283,17 @@ headless_output_enable_vulkan(struct headless_output *output)
 	struct headless_backend *b = output->backend;
 	const struct weston_renderer *renderer = b->compositor->renderer;
 	const struct weston_mode *mode = output->base.current_mode;
-	struct vulkan_renderer_surfaceless_options options = { 0 };
-
-	if (b->decorate) {
-		/*
-		 * Start with a dummy exterior size and then resize, because
-		 * there is no frame_create() with interior size.
-		 */
-		output->frame = frame_create(b->theme, 100, 100,
-					     FRAME_BUTTON_CLOSE, NULL, NULL);
-		if (!output->frame) {
-			weston_log("failed to create frame for output\n");
-			return -1;
-		}
-		frame_resize_inside(output->frame, mode->width, mode->height);
-
-		options.fb_size.width = frame_width(output->frame);
-		options.fb_size.height = frame_height(output->frame);
-		frame_interior(output->frame, &options.area.x, &options.area.y,
-			       &options.area.width, &options.area.height);
-	} else {
-		options.area.x = 0;
-		options.area.y = 0;
-		options.area.width = mode->width;
-		options.area.height = mode->height;
-		options.fb_size.width = mode->width;
-		options.fb_size.height = mode->height;
-	}
+	struct vulkan_renderer_surfaceless_options options = {
+		.area.x = 0,
+		.area.y = 0,
+		.area.width = mode->width,
+		.area.height = mode->height,
+		.fb_size.width = mode->width,
+		.fb_size.height = mode->height,
+	};
 
 	if (renderer->vulkan->output_surfaceless_create(&output->base, &options) < 0) {
 		weston_log("failed to create vulkan renderer output state\n");
-		if (output->frame) {
-			frame_destroy(output->frame);
-			output->frame = NULL;
-		}
 		return -1;
 	}
 
@@ -635,9 +554,6 @@ headless_destroy(struct weston_backend *backend)
 			headless_head_destroy(base);
 	}
 
-	if (b->theme)
-		theme_destroy(b->theme);
-
 	if (b->use_fake_seat)
 		headless_input_destroy(b);
 
@@ -681,15 +597,7 @@ headless_backend_create(struct weston_compositor *compositor,
 	b->base.destroy = headless_destroy;
 	b->base.create_output = headless_output_create;
 
-	b->decorate = config->decorate;
 	b->output_fb_alpha_encoding = config->output_fb_alpha_encoding;
-	if (b->decorate) {
-		b->theme = theme_create();
-		if (!b->theme) {
-			weston_log("Error: could not load decorations theme.\n");
-			goto err_free;
-		}
-	}
 
 	b->formats_count = ARRAY_LENGTH(headless_formats);
 	b->formats = pixel_format_get_array(headless_formats, b->formats_count);
@@ -731,20 +639,12 @@ headless_backend_create(struct weston_compositor *compositor,
 			break;
 		}
 		case WESTON_RENDERER_PIXMAN:
-			if (config->decorate) {
-				weston_log("Error: Pixman renderer does not support decorations.\n");
-				goto err_input;
-			}
 			ret = weston_compositor_init_renderer(compositor,
 							      WESTON_RENDERER_PIXMAN,
 							      NULL);
 			break;
 		case WESTON_RENDERER_AUTO:
 		case WESTON_RENDERER_NOOP:
-			if (config->decorate) {
-				weston_log("Error: no-op renderer does not support decorations.\n");
-				goto err_input;
-			}
 			ret = weston_compositor_init_renderer(compositor,
 							      WESTON_RENDERER_NOOP,
 							      NULL);
@@ -756,12 +656,12 @@ headless_backend_create(struct weston_compositor *compositor,
 		}
 
 		if (ret < 0)
-			goto err_input;
+			goto err_free;
 
 		/* Support zwp_linux_explicit_synchronization_unstable_v1 to enable
 		 * testing. */
 		if (linux_explicit_synchronization_setup(compositor) < 0)
-			goto err_input;
+			goto err_free;
 	}
 
 	ret = weston_plugin_api_register(compositor,
@@ -770,14 +670,11 @@ headless_backend_create(struct weston_compositor *compositor,
 
 	if (ret < 0) {
 		weston_log("Failed to register output API.\n");
-		goto err_input;
+		goto err_free;
 	}
 
 	return b;
 
-err_input:
-	if (b->theme)
-		theme_destroy(b->theme);
 err_free:
 	if (b->use_fake_seat)
 		headless_input_destroy(b);
