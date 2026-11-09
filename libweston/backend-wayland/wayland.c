@@ -730,7 +730,7 @@ wayland_output_resize_surface(struct wayland_output *output)
 		wl_egl_window_resize(output->gl.egl_window,
 				     fb_size.width, fb_size.height, 0, 0);
 #endif
-	weston_renderer_resize_output(&output->base, &fb_size, NULL);
+	weston_renderer_resize_output(&output->base, &fb_size);
 
 	wayland_output_destroy_shm_buffers(output);
 }

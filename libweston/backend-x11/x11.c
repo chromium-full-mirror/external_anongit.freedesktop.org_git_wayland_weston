@@ -933,7 +933,7 @@ x11_output_switch_mode(struct weston_output *base, struct weston_mode *mode)
 	fb_size.width = output->mode.width = mode->width;
 	fb_size.height = output->mode.height = mode->height;
 
-	if (!weston_renderer_resize_output(&output->base, &fb_size, NULL))
+	if (!weston_renderer_resize_output(&output->base, &fb_size))
 		return -1;
 
 	output->resize_pending = false;

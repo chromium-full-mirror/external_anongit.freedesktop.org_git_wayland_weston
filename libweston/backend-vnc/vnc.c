@@ -1177,7 +1177,7 @@ vnc_switch_mode(struct weston_output *base, struct weston_mode *target_mode)
 	 * triggers the renderbuffer's discarded callbacks, must be called
 	 * before nvnc_buffer_pool_unref(), which destroys all the
 	 * nvnc_buffers, so that the nvnc_buffers are valid at callback. */
-	if (!weston_renderer_resize_output(base, &fb_size, NULL))
+	if (!weston_renderer_resize_output(base, &fb_size))
 		return -1;
 
 	nvnc_buffer_pool_unref(output->buffer_pool);

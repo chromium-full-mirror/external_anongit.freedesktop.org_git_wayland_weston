@@ -47,8 +47,7 @@ noop_renderer_repaint_output(struct weston_output *output,
 
 static bool
 noop_renderer_resize_output(struct weston_output *output,
-			    const struct weston_size *fb_size,
-			    const struct weston_geometry *area)
+			    const struct weston_size *fb_size)
 {
 	return true;
 }

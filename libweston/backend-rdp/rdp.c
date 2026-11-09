@@ -414,7 +414,7 @@ rdp_output_set_mode(struct weston_output *base, struct weston_mode *mode)
 	if (base->enabled)
 		weston_renderer_resize_output(output, &(struct weston_size){
 			.width = output->current_mode->width,
-			.height = output->current_mode->height }, NULL);
+			.height = output->current_mode->height });
 
 	/* Apparently settings->DesktopWidth is supposed to be primary only.
 	 * For now we only work with a single monitor, so we don't need to

@@ -3755,8 +3755,7 @@ vulkan_renderer_can_render_straight_alpha(struct weston_compositor *wc)
 
 static bool
 vulkan_renderer_resize_output(struct weston_output *output,
-			      const struct weston_size *fb_size,
-			      const struct weston_geometry *area)
+			      const struct weston_size *fb_size)
 {
 	struct vulkan_output_state *vo = get_output_state(output);
 	bool ret = true;

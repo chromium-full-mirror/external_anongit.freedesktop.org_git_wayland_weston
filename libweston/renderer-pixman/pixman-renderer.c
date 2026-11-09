@@ -1207,20 +1207,10 @@ pixman_renderer_discard_renderbuffers(struct pixman_output_state *po,
 
 static bool
 pixman_renderer_resize_output(struct weston_output *output,
-			      const struct weston_size *fb_size,
-			      const struct weston_geometry *area)
+			      const struct weston_size *fb_size)
 {
 	struct pixman_renderer *renderer = get_renderer(output->compositor);
 	struct pixman_output_state *po = get_output_state(output);
-
-	/*
-	 * Pixman-renderer does not implement output decorations blitting,
-	 * wayland-backend does it on its own.
-	 */
-	assert(area->x == 0);
-	assert(area->y == 0);
-	assert(fb_size->width == area->width);
-	assert(fb_size->height == area->height);
 
 	pixman_renderer_output_set_buffer(output, NULL);
 
@@ -1432,7 +1422,7 @@ pixman_renderer_output_create(struct weston_output *output,
 
 	wl_list_init(&po->renderbuffer_list);
 
-	if (!pixman_renderer_resize_output(output, &options->fb_size, &area)) {
+	if (!pixman_renderer_resize_output(output, &options->fb_size)) {
 		output->renderer_state = NULL;
 		free(po);
 		return -1;

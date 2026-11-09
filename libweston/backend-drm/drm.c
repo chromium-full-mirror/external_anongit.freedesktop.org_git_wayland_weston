@@ -1464,7 +1464,7 @@ drm_output_apply_mode(struct drm_output *output)
 			return -1;
 		}
 	} else {
-		if (!weston_renderer_resize_output(&output->base, &fb_size, NULL))
+		if (!weston_renderer_resize_output(&output->base, &fb_size))
 			return -1;
 	}
 

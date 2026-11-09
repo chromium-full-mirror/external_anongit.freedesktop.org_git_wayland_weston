@@ -89,8 +89,7 @@ struct weston_renderer {
 	 * \return True for success, false for leaving the output in a mess.
 	 */
 	bool (*resize_output)(struct weston_output *output,
-			      const struct weston_size *fb_size,
-			      const struct weston_geometry *area);
+			      const struct weston_size *fb_size);
 
 	void (*flush_damage)(struct weston_paint_node *pnode);
 	void (*attach)(struct weston_paint_node *pnode);
@@ -265,8 +264,7 @@ struct weston_presentation_feedback {
 
 bool
 weston_renderer_resize_output(struct weston_output *output,
-			      const struct weston_size *fb_size,
-			      const struct weston_geometry *area);
+			      const struct weston_size *fb_size);
 
 /* weston_buffer */
 

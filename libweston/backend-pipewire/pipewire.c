@@ -1225,7 +1225,7 @@ pipewire_switch_mode(struct weston_output *base, struct weston_mode *target_mode
 	fb_size.width = target_mode->width;
 	fb_size.height = target_mode->height;
 
-	weston_renderer_resize_output(base, &fb_size, NULL);
+	weston_renderer_resize_output(base, &fb_size);
 
 	return 0;
 }

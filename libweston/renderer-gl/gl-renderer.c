@@ -4402,8 +4402,7 @@ log_gl_info(struct gl_renderer *gr)
 
 static bool
 gl_renderer_resize_output(struct weston_output *output,
-			  const struct weston_size *fb_size,
-			  const struct weston_geometry *area)
+			  const struct weston_size *fb_size)
 {
 	struct gl_renderer *gr = get_renderer(output->compositor);
 	struct gl_output_state *go = get_output_state(output);
@@ -4615,7 +4614,7 @@ gl_renderer_output_create(struct weston_output *output,
 
 	output->renderer_state = go;
 
-	if (!gl_renderer_resize_output(output, fb_size, NULL)) {
+	if (!gl_renderer_resize_output(output, fb_size)) {
 		output->renderer_state = NULL;
 		free(go);
 		return -1;
