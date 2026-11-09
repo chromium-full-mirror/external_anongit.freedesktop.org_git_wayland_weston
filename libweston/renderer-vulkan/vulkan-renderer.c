@@ -79,29 +79,9 @@ enum vulkan_debug_mode {
 	DEBUG_MODE_LAST,
 };
 
-enum vulkan_border_status {
-	BORDER_STATUS_CLEAN = 0,
-	BORDER_TOP_DIRTY = 1 << WESTON_RENDERER_BORDER_TOP,
-	BORDER_LEFT_DIRTY = 1 << WESTON_RENDERER_BORDER_LEFT,
-	BORDER_RIGHT_DIRTY = 1 << WESTON_RENDERER_BORDER_RIGHT,
-	BORDER_BOTTOM_DIRTY = 1 << WESTON_RENDERER_BORDER_BOTTOM,
-	BORDER_ALL_DIRTY = 0xf,
-};
-
-struct vulkan_border_image {
-	int32_t width, height;
-	int32_t tex_width;
-	void *data;
-
-	struct vulkan_renderer_texture_image texture;
-	VkImageView image_view;
-	VkSampler sampler;
-};
-
 struct vulkan_renderbuffer {
 	struct weston_output *output;
 	pixman_region32_t damage;
-	enum vulkan_border_status border_status;
 	bool stale;
 
 	/* Used by dmabuf renderbuffers */
@@ -169,11 +149,8 @@ enum vulkan_output_type {
 };
 
 struct vulkan_output_state {
-	struct weston_size fb_size; /**< in pixels, including borders */
+	struct weston_size fb_size; /**< in pixels */
 	struct weston_geometry area; /**< composited area in pixels inside fb */
-
-	struct vulkan_border_image borders[4];
-	enum vulkan_border_status border_status;
 
 	struct weston_matrix output_matrix;
 
@@ -2101,7 +2078,6 @@ vulkan_renderbuffer_init(struct vulkan_renderbuffer *renderbuffer,
 	renderbuffer->output = output;
 	pixman_region32_init(&renderbuffer->damage);
 	pixman_region32_copy(&renderbuffer->damage, &output->region);
-	renderbuffer->border_status = BORDER_ALL_DIRTY;
 	renderbuffer->discarded_cb = discarded_cb;
 	renderbuffer->user_data = user_data;
 	renderbuffer->image = image;
@@ -2123,50 +2099,7 @@ vulkan_renderer_update_renderbuffers(struct weston_output *output,
 			continue;
 
 		pixman_region32_union(&rb->damage, &rb->damage, damage);
-		rb->border_status |= vo->border_status;
 	}
-}
-
-static struct weston_geometry
-output_get_border_area(const struct vulkan_output_state *vo,
-		       enum weston_renderer_border_side side)
-{
-	const struct weston_size *fb_size = &vo->fb_size;
-	const struct weston_geometry *area = &vo->area;
-
-	switch (side) {
-	case WESTON_RENDERER_BORDER_TOP:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = 0,
-			.width = fb_size->width,
-			.height = area->y
-		};
-	case WESTON_RENDERER_BORDER_LEFT:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = area->y,
-			.width = area->x,
-			.height = area->height
-		};
-	case WESTON_RENDERER_BORDER_RIGHT:
-		return (struct weston_geometry){
-			.x = area->x + area->width,
-			.y = area->y,
-			.width = fb_size->width - area->x - area->width,
-			.height = area->height
-		};
-	case WESTON_RENDERER_BORDER_BOTTOM:
-		return (struct weston_geometry){
-			.x = 0,
-			.y = area->y + area->height,
-			.width = fb_size->width,
-			.height = fb_size->height - area->y - area->height
-		};
-	}
-
-	abort();
-	return (struct weston_geometry){};
 }
 
 static int
@@ -2280,185 +2213,10 @@ update_buffer_release_fences(struct weston_compositor *compositor,
 }
 
 static void
-draw_output_border_texture(struct vulkan_renderer *vr,
-			   struct vulkan_output_state *vo,
-			   struct vulkan_pipeline_config *pconf,
-			   enum weston_renderer_border_side side,
-			   int32_t x, int32_t y,
-			   int32_t width, int32_t height,
-			   VkCommandBuffer cmd_buffer,
-			   struct vulkan_renderer_frame *fr)
-{
-	WESTON_TRACE_FUNC();
-	struct vulkan_border_image *border = &vo->borders[side];
-	struct vulkan_pipeline *pipeline;
-
-	if (!border->data)
-		return;
-
-	float position[] = {
-		x, y, 0.0f, 0.0f,
-		x + width, y, (float)border->width / (float)border->tex_width, 0.0f,
-		x + width, y + height, (float)border->width / (float)border->tex_width, 1.0f,
-		x, y + height, 0.0f, 1.0f,
-	};
-
-	struct vulkan_buffer_pool_entry *vbuf = get_vertex_buffer(vr, &fr->vertex_pool, sizeof(position));
-
-	pipeline = vulkan_renderer_get_pipeline(vr, &pconf->req);
-	assert(pipeline);
-
-	VkBuffer vs_ubo_buffer, fs_ubo_buffer;
-	VkDeviceSize vs_ubo_offset, fs_ubo_offset;
-	void *vs_ubo_map, *fs_ubo_map;
-	get_uniform_buffer(vr, &fr->ubo_pool,
-			   &vs_ubo_buffer, &vs_ubo_offset, &vs_ubo_map,
-			   &fs_ubo_buffer, &fs_ubo_offset, &fs_ubo_map);
-
-	memcpy(vs_ubo_map + offsetof(struct vs_ubo, proj),
-	       pconf->projection.M.colmaj, sizeof(pconf->projection.M.colmaj));
-	memset(vs_ubo_map + offsetof(struct vs_ubo, surface_to_buffer),
-	       0, sizeof(pconf->surface_to_buffer.M.colmaj));
-	memcpy(fs_ubo_map + offsetof(struct fs_ubo, unicolor),
-	       pconf->unicolor, sizeof(pconf->unicolor));
-	memcpy(fs_ubo_map + offsetof(struct fs_ubo, paint_node_alpha),
-	       &pconf->paint_node_alpha, sizeof(pconf->paint_node_alpha));
-
-	WESTON_TRACE_ANNOTATE(("color r", pconf->unicolor[0]),
-			      ("color g", pconf->unicolor[1]),
-			      ("color b", pconf->unicolor[2]),
-			      ("color a", pconf->unicolor[3]),
-			      ("alpha", pconf->paint_node_alpha));
-	WESTON_TRACE_COMMIT_ANNOTATION("pipeline config");
-
-	VkDescriptorSet descriptor_set;
-	create_descriptor_set(vr, fr, &pipeline->descriptor_set_layout,
-			      vs_ubo_buffer, vs_ubo_offset,
-			      fs_ubo_buffer, fs_ubo_offset,
-			      border->image_view, border->sampler,
-			      &descriptor_set);
-
-	vkCmdBindPipeline(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
-	memcpy(vbuf->map + vbuf->offset, position, sizeof(position));
-
-	vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &vbuf->buffer, &vbuf->offset);
-
-	vkCmdBindDescriptorSets(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				pipeline->pipeline_layout, 0, 1, &descriptor_set, 0, NULL);
-
-	vkCmdDraw(cmd_buffer, 4, 1, 0, 0);
-
-	vbuf->offset += sizeof(position);
-}
-
-static void
-draw_output_borders(struct weston_output *output,
-		    enum vulkan_border_status border_status,
-		    VkCommandBuffer cmd_buffer,
-		    struct vulkan_renderer_frame *fr)
-{
-	WESTON_TRACE_FUNC();
-	struct vulkan_output_state *vo = get_output_state(output);
-	struct vulkan_renderer *vr = get_renderer(output->compositor);
-	const struct weston_size *fb_size = &vo->fb_size;
-	enum vulkan_pipeline_texture_variant pipeline_variant;
-
-	if (pixel_format_is_opaque(vo->pixel_format))
-		pipeline_variant = PIPELINE_VARIANT_RGBX;
-	else
-		pipeline_variant = PIPELINE_VARIANT_RGBA;
-
-	struct vulkan_pipeline_config pconf = {
-		.req = {
-			.texcoord_input = SHADER_TEXCOORD_INPUT_ATTRIB,
-			.renderpass = vo->renderpass,
-			.variant = pipeline_variant,
-			.input_is_premult = true,
-			.green_tint = (vr->debug_mode == DEBUG_MODE_FRAGMENT),
-		},
-		.paint_node_alpha = 1.0f,
-	};
-
-	if (border_status == BORDER_STATUS_CLEAN)
-		return; /* Clean. Nothing to do. */
-
-	vk_debug_label_begin(vr, cmd_buffer, "output %s borders", output->name);
-
-	weston_matrix_init(&pconf.projection);
-
-	weston_matrix_translate(&pconf.projection,
-				-fb_size->width / 2.0, -fb_size->height / 2.0, 0);
-	weston_matrix_scale(&pconf.projection,
-			    2.0 / (float)fb_size->width, 2.0 / (float)fb_size->height, 1);
-
-	const VkViewport viewport = {
-		.x = 0,
-		.y = 0,
-		.width = fb_size->width,
-		.height = fb_size->height,
-		.minDepth = 0.0f,
-		.maxDepth = 1.0f,
-	};
-	vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
-
-	const VkRect2D scissor = {
-		.offset = { 0, 0 },
-		.extent = { fb_size->width, fb_size->height },
-	};
-	vkCmdSetScissor(cmd_buffer, 0, 1, &scissor);
-
-	for (unsigned side = 0; side < 4; side++) {
-		struct weston_geometry g;
-
-		if (!(border_status & (1 << side)))
-			continue;
-
-		g = output_get_border_area(vo, side);
-		draw_output_border_texture(vr, vo, &pconf, side,
-					   g.x, g.y, g.width, g.height, cmd_buffer, fr);
-	}
-
-	vk_debug_label_end(vr, cmd_buffer);
-}
-
-static void
-output_get_border_damage(struct weston_output *output,
-			 enum vulkan_border_status border_status,
-			 pixman_region32_t *damage)
-{
-	struct vulkan_output_state *vo = get_output_state(output);
-	unsigned side;
-
-	for (side = 0; side < 4; side++) {
-		struct weston_geometry g;
-
-		if (!(border_status & (1 << side)))
-			continue;
-
-		g = output_get_border_area(vo, side);
-		pixman_region32_union_rect(damage, damage,
-				g.x, g.y, g.width, g.height);
-	}
-}
-
-static int
-output_has_borders(struct weston_output *output)
-{
-	struct vulkan_output_state *vo = get_output_state(output);
-
-	return vo->borders[WESTON_RENDERER_BORDER_TOP].data ||
-		vo->borders[WESTON_RENDERER_BORDER_RIGHT].data ||
-		vo->borders[WESTON_RENDERER_BORDER_BOTTOM].data ||
-		vo->borders[WESTON_RENDERER_BORDER_LEFT].data;
-}
-
-static void
 pixman_region_to_scissor(struct weston_output *output,
 			 struct pixman_region32 *global_region,
-			 enum vulkan_border_status border_status,
 			 VkRect2D *scissor)
 {
-	struct vulkan_output_state *vo = get_output_state(output);
 	pixman_region32_t transformed;
 	struct pixman_box32 *box;
 
@@ -2467,15 +2225,6 @@ pixman_region_to_scissor(struct weston_output *output,
 	weston_region_global_to_output(&transformed,
 				       output,
 				       global_region);
-
-	/* If we have borders drawn around the output, shift our output damage
-	 * to account for borders being drawn around the outside, adding any
-	 * damage resulting from borders being redrawn. */
-	if (output_has_borders(output)) {
-		pixman_region32_translate(&transformed,
-					  vo->area.x, vo->area.y);
-		output_get_border_damage(output, border_status, &transformed);
-	}
 
 	/* Convert from a Pixman region into a VkRect2D */
 	box = pixman_region32_extents(&transformed);
@@ -2492,12 +2241,10 @@ pixman_region_to_scissor(struct weston_output *output,
 static void
 pixman_region_to_present_region(struct weston_output *output,
 				struct pixman_region32 *global_region,
-				enum vulkan_border_status border_status,
 				uint32_t *nrects,
 				VkRectLayerKHR **rects)
 {
 	WESTON_TRACE_FUNC();
-	struct vulkan_output_state *vo = get_output_state(output);
 	pixman_region32_t transformed;
 
 	/* Translate from global to output coordinate space. */
@@ -2505,15 +2252,6 @@ pixman_region_to_present_region(struct weston_output *output,
 	weston_region_global_to_output(&transformed,
 				       output,
 				       global_region);
-
-	/* If we have borders drawn around the output, shift our output damage
-	 * to account for borders being drawn around the outside, adding any
-	 * damage resulting from borders being redrawn. */
-	if (output_has_borders(output)) {
-		pixman_region32_translate(&transformed,
-					  vo->area.x, vo->area.y);
-		output_get_border_damage(output, border_status, &transformed);
-	}
 
 	int n;
 	pixman_box32_t *r;
@@ -2857,7 +2595,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	vkCmdSetViewport(cmd_buffer, 0, 1, &viewport);
 
 	VkRect2D scissor;
-	pixman_region_to_scissor(output, &rb->damage, rb->border_status, &scissor);
+	pixman_region_to_scissor(output, &rb->damage, &scissor);
 
 	if (wireframe_debug) {
 		/* In wireframe debug mode, redraw undamaged areas
@@ -2893,8 +2631,6 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 	}
 
 	repaint_views(output, &rb->damage, fr);
-
-	draw_output_borders(output, rb->border_status, cmd_buffer, fr);
 
 	wl_signal_emit(&output->frame_signal, output_damage);
 
@@ -3020,7 +2756,7 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 			uint32_t nrects;
 			VkRectLayerKHR *rects;
 			pixman_region_to_present_region(output, output_damage,
-							rb->border_status, &nrects, &rects);
+							&nrects, &rects);
 
 			const VkPresentRegionKHR region = {
 				.rectangleCount = nrects,
@@ -3048,9 +2784,6 @@ vulkan_renderer_repaint_output(struct weston_output *output,
 		int fd = vulkan_renderer_export_semaphore_fd(vr, im->render_done);
 		fd_update(&vo->render_fence_fd, fd);
 	}
-
-	rb->border_status = BORDER_STATUS_CLEAN;
-	vo->border_status = BORDER_STATUS_CLEAN;
 
 	update_buffer_release_fences(compositor, output);
 
