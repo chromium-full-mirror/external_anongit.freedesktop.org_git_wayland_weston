@@ -268,23 +268,6 @@ weston_renderer_resize_output(struct weston_output *output,
 			      const struct weston_size *fb_size,
 			      const struct weston_geometry *area);
 
-static inline void
-check_compositing_area(const struct weston_size *fb_size,
-		       const struct weston_geometry *area)
-{
-	assert(fb_size);
-	assert(fb_size->width > 0);
-	assert(fb_size->height > 0);
-
-	assert(area);
-	assert(area->x >= 0);
-	assert(area->width > 0);
-	assert(area->x <= fb_size->width - area->width);
-	assert(area->y >= 0);
-	assert(area->height > 0);
-	assert(area->y <= fb_size->height - area->height);
-}
-
 /* weston_buffer */
 
 void

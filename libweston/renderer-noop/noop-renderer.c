@@ -50,7 +50,6 @@ noop_renderer_resize_output(struct weston_output *output,
 			    const struct weston_size *fb_size,
 			    const struct weston_geometry *area)
 {
-	check_compositing_area(fb_size, area);
 	return true;
 }
 

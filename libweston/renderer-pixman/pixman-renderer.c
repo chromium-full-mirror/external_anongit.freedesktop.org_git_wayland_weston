@@ -1213,8 +1213,6 @@ pixman_renderer_resize_output(struct weston_output *output,
 	struct pixman_renderer *renderer = get_renderer(output->compositor);
 	struct pixman_output_state *po = get_output_state(output);
 
-	check_compositing_area(fb_size, area);
-
 	/*
 	 * Pixman-renderer does not implement output decorations blitting,
 	 * wayland-backend does it on its own.
