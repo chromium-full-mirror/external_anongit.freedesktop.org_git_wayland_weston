@@ -4706,24 +4706,6 @@ log_gl_info(struct gl_renderer *gr)
 	gl_renderer_log_extensions(gr, "GL extensions", str ? str : "(null)");
 }
 
-static void
-gl_renderer_output_set_border(struct weston_output *output,
-			      enum weston_renderer_border_side side,
-			      int32_t width, int32_t height,
-			      int32_t tex_width, unsigned char *data)
-{
-	struct gl_output_state *go = get_output_state(output);
-	struct gl_border_image *img = &go->borders_pending[side];
-	bool valid = width && height && tex_width && data;
-
-	img->width = valid ? width : 1;
-	img->height = valid ? height : 1;
-	img->tex_width = valid ? tex_width : 1;
-	img->data = valid ? data : NULL;
-
-	go->border_status |= 1 << side;
-}
-
 static bool
 gl_renderer_resize_output(struct weston_output *output,
 			  const struct weston_size *fb_size,
@@ -5305,7 +5287,6 @@ gl_renderer_display_create(struct weston_compositor *ec,
 	gr->base.surface_copy_content = gl_renderer_surface_copy_content;
 	gr->base.buffer_init = gl_renderer_buffer_init;
 	gr->base.can_render_straight_alpha = gl_renderer_can_render_straight_alpha;
-	gr->base.output_set_border = gl_renderer_output_set_border;
 	gr->base.type = WESTON_RENDERER_GL;
 
 	if (gl_renderer_setup_egl_display(gr, options->egl_native_display) < 0)
