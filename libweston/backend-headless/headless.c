@@ -249,10 +249,6 @@ headless_output_enable_gl(struct headless_output *output)
 	const struct weston_renderer *renderer = b->compositor->renderer;
 	const struct weston_mode *mode = output->base.current_mode;
 	struct gl_renderer_fbo_options options = {
-		.area.x = 0,
-		.area.y = 0,
-		.area.width = mode->width,
-		.area.height = mode->height,
 		.fb_size.width = mode->width,
 		.fb_size.height = mode->height,
 	};

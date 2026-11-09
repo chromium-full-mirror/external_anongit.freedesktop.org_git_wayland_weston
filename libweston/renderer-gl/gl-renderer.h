@@ -77,10 +77,8 @@ struct gl_renderer_output_options {
 	EGLNativeWindowType window_for_legacy;
 	/** Native window handle for \c eglCreatePlatformWindowSurface */
 	void *window_for_platform;
-	/** Size of the framebuffer in pixels, including borders */
+	/** Size of the framebuffer in pixels */
 	struct weston_size fb_size;
-	/** Area inside the framebuffer in pixels for composited content */
-	struct weston_geometry area;
 	/** Array of pixel formats acceptable for the window */
 	const struct pixel_format_info **formats;
 	/** The \c formats array length */
@@ -88,10 +86,8 @@ struct gl_renderer_output_options {
 };
 
 struct gl_renderer_fbo_options {
-	/** Size of the framebuffer in pixels, including borders */
+	/** Size of the framebuffer in pixels */
 	struct weston_size fb_size;
-	/** Area inside the framebuffer in pixels for composited content */
-	struct weston_geometry area;
 };
 
 struct gl_renderer_interface {

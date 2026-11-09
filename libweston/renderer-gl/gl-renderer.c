@@ -143,7 +143,6 @@ struct gl_renderbuffer {
 
 struct gl_output_state {
 	struct weston_size fb_size; /**< in pixels */
-	struct weston_geometry area; /**< composited area in pixels inside fb */
 
 	float y_flip;
 
@@ -1485,12 +1484,6 @@ gl_renderer_do_capture_tasks(struct gl_renderer *gr,
 
 	switch (source) {
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER:
-		format = gr->read_pixels_base_format;
-		rect = go->area;
-		/* Because glReadPixels has bottom-left origin */
-		if (is_y_flipped(go))
-			rect.y = go->fb_size.height - go->area.y - go->area.height;
-		break;
 	case WESTON_OUTPUT_CAPTURE_SOURCE_FULL_FRAMEBUFFER:
 		format = gr->read_pixels_base_format;
 		rect.x = 0;
@@ -2238,22 +2231,15 @@ transform_clipper_vertex_to_output(struct weston_paint_node *pnode,
 				   const struct clipper_vertex *clipper_pos)
 {
 	struct weston_output *output = pnode->output;
-	struct gl_output_state *go = get_output_state(output);
 	struct weston_coord_surface surf_pos;
 	struct weston_coord_global global_pos;
-	struct weston_coord output_coord;
 
 	surf_pos = weston_coord_surface(clipper_pos->x,
 					clipper_pos->y,
 					pnode->surface);
 	global_pos = weston_coord_surface_to_global(pnode->view, surf_pos);
 
-	output_coord = weston_matrix_transform_coord(&output->matrix, global_pos.c);
-	if (!shadow_exists(go)) {
-		output_coord.x += go->area.x;
-		output_coord.y += go->area.y;
-	}
-	return output_coord;
+	return weston_matrix_transform_coord(&output->matrix, global_pos.c);
 }
 
 static void
@@ -2288,12 +2274,11 @@ set_scissor(struct weston_paint_node *pnode,
 
 	width = b_x - a_x;
 	height = b_y - a_y;
-	if (is_y_flipped(go)) {
-		int flip_height = shadow_exists(go) ? go->area.height : go->fb_size.height;
-
-		y = flip_height - b_y;
-	} else
+	if (is_y_flipped(go))
+		y = go->fb_size.height - b_y;
+	else
 		y = a_y;
+
 	WESTON_TRACE_ANNOTATE(("paint node", pnode),
 			      ("x", a_x),
 			      ("y", y),
@@ -2802,7 +2787,7 @@ update_buffer_release_fences(struct weston_compositor *compositor,
  */
 static void
 update_wireframe_tex(struct gl_renderer *gr,
-		     const struct weston_geometry *area)
+		     const struct weston_size *size)
 {
 	WESTON_TRACE_FUNC();
 	GLint filters[] = { GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR };
@@ -2821,7 +2806,7 @@ update_wireframe_tex(struct gl_renderer *gr,
 	/* Texture size at mip level 0 should be at least as large as the area
 	 * in order to correctly anti-alias triangles covering it entirely. */
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &new_size);
-	new_size = MIN(round_up_pow2_32(MAX(area->width, area->height)),
+	new_size = MIN(round_up_pow2_32(MAX(size->width, size->height)),
 		       round_down_pow2_32(new_size));
 	if (new_size <= gr->wireframe_size)
 		return;
@@ -2873,8 +2858,8 @@ blit_shadow_to_output(struct weston_output *output,
 		.input_param = &go->shadow_param,
 		.input_num = 1,
 	};
-	double width = go->area.width;
-	double height = go->area.height;
+	double width = go->fb_size.width;
+	double height = go->fb_size.height;
 	struct weston_color_transform *ctransf;
 	pixman_box32_t *rects;
 	int n_rects;
@@ -2967,7 +2952,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 	struct gl_renderer *gr = get_renderer(compositor);
 	static int errored;
 	struct weston_paint_node *pnode;
-	int32_t area_y;
 	struct gl_renderbuffer *rb;
 
 	assert(go);
@@ -2978,9 +2962,6 @@ gl_renderer_repaint_output(struct weston_output *output,
 	       output->color_outcome->from_blend_to_output == NULL ||
 	       go->shader_blender ||
 	       shadow_exists(go));
-
-	area_y = is_y_flipped(go) ?
-		go->fb_size.height - go->area.height - go->area.y : go->area.y;
 
 	if (use_output(output) < 0)
 		return;
@@ -3015,25 +2996,24 @@ gl_renderer_repaint_output(struct weston_output *output,
 	/* Calculate the global GL matrix */
 	go->output_matrix = output->matrix;
 	weston_matrix_translate(&go->output_matrix,
-				-(go->area.width / 2.0),
-				-(go->area.height / 2.0), 0);
+				-(go->fb_size.width / 2.0),
+				-(go->fb_size.height / 2.0), 0);
 	weston_matrix_scale(&go->output_matrix,
-			    2.0 / go->area.width,
-			    go->y_flip * 2.0 / go->area.height, 1);
+			    2.0 / go->fb_size.width,
+			    go->y_flip * 2.0 / go->fb_size.height, 1);
 
 	/* If using shadow, redirect all drawing to it first. */
 	if (shadow_exists(go)) {
 		glBindFramebuffer(GL_FRAMEBUFFER, go->shadow_fb);
-		glViewport(0, 0, go->area.width, go->area.height);
+		glViewport(0, 0, go->fb_size.width, go->fb_size.height);
 	} else {
 		glBindFramebuffer(GL_FRAMEBUFFER, rb->fb);
-		glViewport(go->area.x, area_y,
-			   go->area.width, go->area.height);
+		glViewport(0, 0, go->fb_size.width, go->fb_size.height);
 	}
 
 	/* Update dirty textures. */
 	if (gr->wireframe_dirty)
-		update_wireframe_tex(gr, &go->area);
+		update_wireframe_tex(gr, &go->fb_size);
 
 	/* Some of the debug modes need an entire repaint to make sure that we
 	 * clear any debug left over on this buffer. This precludes the use of
@@ -3075,8 +3055,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 			repaint_views(output, output_damage);
 
 		glBindFramebuffer(GL_FRAMEBUFFER, rb->fb);
-		glViewport(go->area.x, area_y,
-			   go->area.width, go->area.height);
+		glViewport(0, 0, go->fb_size.width, go->fb_size.height);
 		blit_shadow_to_output(output, gr->debug_clear ?
 				      &output->region : &rb->damage);
 	} else {
@@ -3133,8 +3112,7 @@ gl_renderer_repaint_output(struct weston_output *output,
 		int stride = width * (gr->read_pixels_base_format->bpp >> 3);
 		pixman_box32_t extents;
 		struct weston_geometry rect = {
-			.x = go->area.x,
-			.width = go->area.width,
+			.width = go->fb_size.width,
 		};
 
 		/* XXX Needs a bit of rework in order to respect the backend
@@ -3145,10 +3123,10 @@ gl_renderer_repaint_output(struct weston_output *output,
 						       rb->damage.extents);
 
 		if (gr->debug_clear) {
-			rect.y = go->area.y;
-			rect.height = go->area.height;
+			rect.y = 0;
+			rect.height = go->fb_size.height;
 		} else {
-			rect.y = go->area.y + extents.y1;
+			rect.y = extents.y1;
 			rect.height = extents.y2 - extents.y1;
 			pixels += rect.width * extents.y1;
 		}
@@ -4431,15 +4409,12 @@ gl_renderer_resize_output(struct weston_output *output,
 	struct gl_output_state *go = get_output_state(output);
 	bool ret;
 
-	check_compositing_area(fb_size, area);
-
 	go->fb_size = *fb_size;
-	go->area = *area;
 	gr->wireframe_dirty = true;
 
 	weston_output_update_capture_info(output,
 					  WESTON_OUTPUT_CAPTURE_SOURCE_FRAMEBUFFER,
-					  area->width, area->height,
+					  fb_size->width, fb_size->height,
 					  gr->read_pixels_base_format,
 					  NULL);
 
@@ -4463,7 +4438,7 @@ gl_renderer_resize_output(struct weston_output *output,
 	if (shadow_exists(go))
 		gl_fbo_texture_fini(&go->shadow_fb, &go->shadow_tex);
 
-	ret = gl_fbo_texture_init(gr, GL_RGBA16F, area->width, area->height,
+	ret = gl_fbo_texture_init(gr, GL_RGBA16F, fb_size->width, fb_size->height,
 				  &go->shadow_fb, &go->shadow_tex);
 	gl_texture_parameters_init(gr, &go->shadow_param, GL_TEXTURE_2D, NULL,
 				   NULL, NULL, false);
@@ -4612,8 +4587,7 @@ setup_shader_blending_or_shadow(struct gl_renderer *gr,
 static int
 gl_renderer_output_create(struct weston_output *output,
 			  EGLSurface surface,
-			  const struct weston_size *fb_size,
-			  const struct weston_geometry *area)
+			  const struct weston_size *fb_size)
 {
 	struct gl_renderer *gr = get_renderer(output->compositor);
 	struct gl_output_state *go;
@@ -4641,7 +4615,7 @@ gl_renderer_output_create(struct weston_output *output,
 
 	output->renderer_state = go;
 
-	if (!gl_renderer_resize_output(output, fb_size, area)) {
+	if (!gl_renderer_resize_output(output, fb_size, NULL)) {
 		output->renderer_state = NULL;
 		free(go);
 		return -1;
@@ -4677,7 +4651,7 @@ gl_renderer_output_window_create(struct weston_output *output,
 	}
 
 	ret = gl_renderer_output_create(output, egl_surface,
-					&options->fb_size, &options->area);
+					&options->fb_size);
 	if (ret < 0)
 		weston_platform_destroy_egl_surface(gr->egl_display, egl_surface);
 
@@ -4699,7 +4673,7 @@ gl_renderer_output_fbo_create(struct weston_output *output,
 			      const struct gl_renderer_fbo_options *options)
 {
 	return gl_renderer_output_create(output, EGL_NO_SURFACE,
-					&options->fb_size, &options->area);
+					&options->fb_size);
 }
 
 #ifdef HAVE_GBM

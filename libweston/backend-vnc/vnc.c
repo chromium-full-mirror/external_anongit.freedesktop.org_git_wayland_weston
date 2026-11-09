@@ -894,10 +894,6 @@ vnc_output_enable(struct weston_output *base)
 	}
 	case WESTON_RENDERER_GL: {
 		const struct gl_renderer_fbo_options options = {
-			.area = {
-				.width = output->base.current_mode->width,
-				.height = output->base.current_mode->height,
-			},
 			.fb_size = {
 				.width = output->base.current_mode->width,
 				.height = output->base.current_mode->height,

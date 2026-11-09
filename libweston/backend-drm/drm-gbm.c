@@ -643,11 +643,10 @@ err:
 
 static int
 drm_output_init_egl_surfaceless(struct drm_output *output, struct drm_backend *b,
-				struct weston_geometry area, struct weston_size fb_size)
+				struct weston_size fb_size)
 {
 	const struct weston_renderer *renderer = b->compositor->renderer;
 	struct gl_renderer_fbo_options options = {
-		.area = area,
 		.fb_size = fb_size,
 	};
 
@@ -665,12 +664,11 @@ drm_output_init_egl_surfaceless(struct drm_output *output, struct drm_backend *b
 
 static int
 drm_output_init_egl_legacy(struct drm_output *output, struct drm_backend *b,
-			   struct weston_geometry area, struct weston_size fb_size)
+			   struct weston_size fb_size)
 {
 	const struct weston_renderer *renderer = b->compositor->renderer;
 	const struct pixel_format_info *format[2] = { 0 };
 	struct gl_renderer_output_options options = {
-		.area = area,
 		.fb_size = fb_size,
 	};
 
@@ -705,24 +703,19 @@ int
 drm_output_init_egl(struct drm_output *output, struct drm_backend *b)
 {
 	struct weston_mode *mode = output->base.current_mode;
-	struct weston_geometry area;
 	struct weston_size fb_size;
 
 	if (!output->format && !drm_output_pick_format_egl(output))
 		return -1;
 
-	area.x = 0;
-	area.y = 0;
-	area.width = mode->width;
-	area.height = mode->height;
 	fb_size.width = mode->width;
 	fb_size.height = mode->height;
 
 	switch (b->platform_type) {
 	case DRM_PLATFORM_HAS_SURFACE:
-		return drm_output_init_egl_legacy(output, b, area, fb_size);
+		return drm_output_init_egl_legacy(output, b, fb_size);
 	case DRM_PLATFORM_SURFACELESS:
-		return drm_output_init_egl_surfaceless(output, b, area, fb_size);
+		return drm_output_init_egl_surfaceless(output, b, fb_size);
 	}
 	weston_assert_not_reached(b->compositor, "Invalid platform type");
 }
