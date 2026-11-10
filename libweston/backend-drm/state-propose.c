@@ -754,6 +754,11 @@ drm_output_find_plane_for_paint_node(struct drm_output_state *state,
 		return NULL;
 	}
 
+	if (device->recovery_status == DRM_RECOVERY_SCHEDULED) {
+		pnode->vopf_mask |= VOPF_FORCE_RENDERER;
+		return NULL;
+	}
+
 	if (device->disable_client_buffer_scanout && !pnode->on_cursor_layer) {
 		pnode->vopf_mask |= VOPF_FORCE_RENDERER;
 		return NULL;
@@ -1636,10 +1641,12 @@ drm_output_propose_state(struct weston_output *output_base,
 	drm_output_check_zpos_plane_states(state);
 
 	/* Check to see if this state will actually work. */
-	ret = drm_pending_state_test(state->pending_state);
-	if (ret != 0) {
-		debug_propose_fail(output, mode, "atomic test not OK");
-		goto err;
+	if (device->recovery_status != DRM_RECOVERY_SCHEDULED) {
+		ret = drm_pending_state_test(state->pending_state);
+		if (ret != 0) {
+			debug_propose_fail(output, mode, "atomic test not OK");
+			goto err;
+		}
 	}
 
 	/* Counterpart to duplicating scanout state at the top of this
@@ -1711,7 +1718,8 @@ drm_assign_planes(struct weston_output *output_base)
 			drm_debug(b, "\t[repaint] could not reuse prior state\n");
 	}
 
-	if (!state && !device->disable_client_buffer_scanout && b->gbm) {
+	if (!state && !device->disable_client_buffer_scanout && b->gbm &&
+	    !(device->recovery_status == DRM_RECOVERY_SCHEDULED)) {
 		drm_debug(b, "\t[repaint] trying planes-only build state\n");
 		mode = DRM_OUTPUT_PROPOSE_STATE_PLANES_ONLY;
 		state = drm_output_propose_state(output_base, pending_state, mode);
