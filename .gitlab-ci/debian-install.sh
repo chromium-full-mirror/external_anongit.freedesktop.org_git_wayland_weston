@@ -94,6 +94,7 @@ apt-get -y --no-install-recommends install \
 	libpixman-1-dev \
 	libpng-dev \
 	libpulse-dev \
+	libseat-dev \
 	libsbc-dev \
 	libsystemd-dev \
 	libtool \
@@ -133,6 +134,7 @@ apt-get -y --no-install-recommends install \
 	python3-pygments \
 	python3-setuptools \
 	qemu-system \
+	seatd \
 	sysvinit-core \
 	x11proto-dev \
 	xwayland \
