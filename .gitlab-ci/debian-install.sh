@@ -85,6 +85,7 @@ apt-get -y --no-install-recommends install \
 	libjack-jackd2-dev \
 	libjpeg-dev \
 	libjpeg-dev \
+	liblcms2-dev \
 	liblua5.4-dev \
 	libmtdev-dev \
 	libpam0g-dev \

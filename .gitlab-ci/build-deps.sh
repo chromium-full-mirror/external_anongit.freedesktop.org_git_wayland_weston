@@ -216,14 +216,3 @@ ninja ${NINJAFLAGS} -C build install
 cd ..
 rm -rf libdisplay-info
 fdo_log_section_end install_libdisplay-info
-
-# Build and install lcms2, which we use to support color-management.
-fdo_log_section_start_collapsed install_lcms2 "install_lcms2"
-git clone --branch master https://github.com/mm2/Little-CMS.git lcms2
-cd lcms2
-git checkout -b snapshot lcms2.16
-meson setup build --wrap-mode=nofallback
-ninja ${NINJAFLAGS} -C build install
-cd ..
-rm  -rf lcms2
-fdo_log_section_end install_lcms2
