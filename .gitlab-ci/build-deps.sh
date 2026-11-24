@@ -141,6 +141,30 @@ if [ x"$USE_UPGRADED_DEPENDENCIES" = "xy" ] ; then
 	cd ..
 	rm -rf neatvnc
 	fdo_log_section_end install_aml_neatvnc
+
+	# Build and install our own version of libdrm.
+	# 2.4.130 is the first version defining DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE.
+	fdo_log_section_start_collapsed install_libdrm "install_libdrm"
+	git clone --branch libdrm-2.4.130 --depth=1 https://gitlab.freedesktop.org/mesa/drm.git
+	cd drm
+	meson setup build --wrap-mode=nofallback -Dauto_features=disabled \
+		-Dvc4=disabled -Dfreedreno=disabled -Detnaviv=disabled
+	ninja ${NINJAFLAGS} -C build install
+	cd ..
+	rm -rf drm
+	fdo_log_section_end install_libdrm
+else
+	# Build and install our own OLD version of libdrm
+	# We have a fallback path for libdrm older than 2.4.130, so build .129
+	fdo_log_section_start_collapsed install_libdrm "install_libdrm"
+	git clone --branch libdrm-2.4.129 --depth=1 https://gitlab.freedesktop.org/mesa/drm.git
+	cd drm
+	meson setup build --wrap-mode=nofallback -Dauto_features=disabled \
+		-Dvc4=disabled -Dfreedreno=disabled -Detnaviv=disabled
+	ninja ${NINJAFLAGS} -C build install
+	cd ..
+	rm -rf drm
+	fdo_log_section_end install_libdrm
 fi
 
 # Keep this version in sync with our dependency in meson.build. If you wish to
@@ -154,18 +178,6 @@ ninja ${NINJAFLAGS} -C build install
 cd ..
 rm -rf wayland-protocols
 fdo_log_section_end install_wayland
-
-# Build and install our own version of libdrm.
-# 2.4.130 is the first version defining DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE.
-fdo_log_section_start_collapsed install_libdrm "install_libdrm"
-git clone --branch libdrm-2.4.130 --depth=1 https://gitlab.freedesktop.org/mesa/drm.git
-cd drm
-meson setup build --wrap-mode=nofallback -Dauto_features=disabled \
-	-Dvc4=disabled -Dfreedreno=disabled -Detnaviv=disabled
-ninja ${NINJAFLAGS} -C build install
-cd ..
-rm -rf drm
-fdo_log_section_end install_libdrm
 
 # Build and install Vulkan-Headers with a defined version, mostly because
 # the version in Debian 11 (bullseye) is too old to build vulkan-renderer.
