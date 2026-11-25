@@ -30,8 +30,6 @@
 
 #include "color-lcms.h"
 
-#if HAVE_CMS_GET_TONE_CURVE_SEGMENT
-
 bool
 get_parametric_curveset_params(struct weston_compositor *compositor,
 			       const struct lcmsToneCurveTriple *trcset,
@@ -54,51 +52,5 @@ are_curves_equal(cmsToneCurve *curve_A, cmsToneCurve *curve_B);
 cmsStage *
 join_powerlaw_curvesets(cmsContext context_id,
 			cmsToneCurve **set_A, cmsToneCurve **set_B);
-
-# else /* HAVE_CMS_GET_TONE_CURVE_SEGMENT */
-
-static inline bool
-get_parametric_curveset_params(struct weston_compositor *compositor,
-			       const struct lcmsToneCurveTriple *trcset,
-			       cmsInt32Number *type,
-			       float curveset_params[3][MAX_PARAMS_LCMS_PARAM_CURVE],
-			       bool *clamped_input)
-{
-	return false;
-}
-
-static cmsStage *
-lcms_matrix_stage_from_curve(cmsContext ContextID, cmsStage *stage)
-{
-	return NULL;
-}
-
-static inline void
-curveset_print(cmsStage *stage, struct weston_log_scope *scope)
-{
-	weston_log_scope_printf(scope, "%*scmsGetToneCurveSegment() symbol not " \
-				       "found, so can't print curve set\n", 6, "");
-}
-
-static inline bool
-are_curvesets_inverse(cmsStage *set_A, cmsStage *set_B)
-{
-	return false;
-}
-
-static inline bool
-are_curves_equal(cmsToneCurve *curve_A, cmsToneCurve *curve_B)
-{
-	return false;
-}
-
-static inline cmsStage *
-join_powerlaw_curvesets(cmsContext context_id,
-			cmsToneCurve **set_A, cmsToneCurve **set_B)
-{
-	return NULL;
-}
-
-#endif /* HAVE_CMS_GET_TONE_CURVE_SEGMENT */
 
 #endif /* COLOR_CURVE_SEGMENTS_H */

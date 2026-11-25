@@ -373,8 +373,6 @@ drop_identity_and_inverse_curves_another_order(struct wet_testsuite_data *suite_
 	return RESULT_OK;
 }
 
-#if HAVE_CMS_GET_TONE_CURVE_SEGMENT
-
 static bool
 are_curveset_curves_equal_to_curve(struct pipeline_context *pc,
 				   const _cmsStageToneCurvesData *curveset_data,
@@ -508,8 +506,6 @@ merge_power_law_curves_with_another(struct wet_testsuite_data *suite_data)
 	return RESULT_OK;
 }
 
-#endif /* HAVE_CMS_GET_TONE_CURVE_SEGMENT */
-
 DECLARE_TEST_LIST(
 	TESTFN(keep_regular_matrix),
 	TESTFN(drop_identity_matrix),
@@ -521,10 +517,8 @@ DECLARE_TEST_LIST(
 	TESTFN(drop_inverse_curves),
 	TESTFN(drop_identity_and_inverse_curves),
 	TESTFN(drop_identity_and_inverse_curves_another_order),
-#if HAVE_CMS_GET_TONE_CURVE_SEGMENT
 	TESTFN(keep_regular_curve),
 	TESTFN(do_not_merge_identity_with_parametric),
 	TESTFN(merge_power_law_curves_with_itself),
 	TESTFN(merge_power_law_curves_with_another),
-#endif
 );

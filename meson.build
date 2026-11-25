@@ -182,7 +182,7 @@ dep_libdrm = dependency('libdrm', version: '>= 2.4.108')
 dep_libdrm_headers = dep_libdrm.partial_dependency(compile_args: true)
 dep_threads = dependency('threads')
 
-dep_lcms2 = dependency('lcms2', version: '>= 2.9', required: false)
+dep_lcms2 = dependency('lcms2', version: '>= 2.16', required: false)
 if dep_lcms2.found()
 	config_h.set('HAVE_LCMS', '1')
 endif
