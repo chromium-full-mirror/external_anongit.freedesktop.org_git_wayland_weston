@@ -77,6 +77,7 @@ struct weston_desktop_xdg_surface {
 	struct weston_desktop_surface *desktop_surface;
 	bool committed;
 	bool configured;
+	bool force_configure;
 	struct wl_event_source *configure_idle;
 	struct wl_list configure_list; /* weston_desktop_xdg_surface_configure::link */
 
@@ -1107,9 +1108,12 @@ weston_desktop_xdg_toplevel_committed(struct weston_desktop_xdg_toplevel *toplev
 	}
 
 	if (!weston_surface_has_content(wsurface)) {
-		if (weston_surface_is_unmapping(wsurface))
+		if (weston_surface_is_unmapping(wsurface)) {
+			toplevel->base.committed = false;
+			toplevel->base.force_configure = true;
 			weston_desktop_api_committed(toplevel->base.desktop,
 				toplevel->base.desktop_surface, buf_offset);
+		}
 		return;
 	}
 
@@ -1500,6 +1504,7 @@ weston_desktop_xdg_surface_send_configure(void *user_data)
 	struct weston_desktop_xdg_surface_configure *configure;
 
 	surface->configure_idle = NULL;
+	surface->force_configure = false;
 
 	if (!weston_destop_xdg_surface_resource_available(surface))
 		return;
@@ -1596,7 +1601,8 @@ weston_desktop_xdg_surface_schedule_configure(struct weston_desktop_xdg_surface 
 		assert(0 && "not reached");
 		break;
 	case WESTON_DESKTOP_XDG_SURFACE_ROLE_TOPLEVEL:
-		pending_same = weston_desktop_xdg_toplevel_state_compare((struct weston_desktop_xdg_toplevel *) surface);
+		pending_same = !surface->force_configure &&
+			weston_desktop_xdg_toplevel_state_compare((struct weston_desktop_xdg_toplevel *) surface);
 		break;
 	case WESTON_DESKTOP_XDG_SURFACE_ROLE_POPUP:
 		break;

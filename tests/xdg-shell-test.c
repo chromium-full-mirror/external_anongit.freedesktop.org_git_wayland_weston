@@ -212,6 +212,35 @@ defunct_surfaces(struct wet_testsuite_data *suite_data)
 	return RESULT_OK;
 }
 
+static enum test_result_code
+remap_after_unmap_gets_configure(struct wet_testsuite_data *suite_data)
+{
+	struct xdg_client *xdg_client = create_xdg_client();
+	struct xdg_surface_data *xdg_surface = create_xdg_surface(xdg_client);
+
+	test_assert_ptr_not_null(xdg_client);
+
+	xdg_surface_make_toplevel(xdg_surface, "weston.test", "one");
+	xdg_surface_wait_configure(xdg_surface);
+	xdg_surface_commit_solid(xdg_surface, 255, 0, 0);
+	client_roundtrip(xdg_client->client);
+
+	wl_surface_attach(xdg_surface->surface->wl_surface, NULL, 0, 0);
+	wl_surface_commit(xdg_surface->surface->wl_surface);
+	client_roundtrip(xdg_client->client);
+	buffer_destroy(xdg_surface->surface->buffer);
+	xdg_surface->surface->buffer = NULL;
+
+	xdg_surface_wait_configure(xdg_surface);
+	xdg_surface_commit_solid(xdg_surface, 0, 255, 0);
+	client_roundtrip(xdg_client->client);
+
+	destroy_xdg_surface(xdg_surface);
+	xdg_client_destroy(xdg_client);
+
+	return RESULT_OK;
+}
+
 DECLARE_TEST_LIST(
 	TESTFN(initial_commit_without_a_buffer),
 	TESTFN(initial_commit_with_a_buffer),
@@ -219,4 +248,5 @@ DECLARE_TEST_LIST(
 	TESTFN(initial_commit_with_max_state),
 	TESTFN(initial_commit_without_a_buffer_subsurface),
 	TESTFN(defunct_surfaces),
+	TESTFN(remap_after_unmap_gets_configure),
 );
