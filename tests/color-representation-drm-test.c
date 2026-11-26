@@ -41,6 +41,7 @@ static const struct setup_args my_setup_args[] = {
 		.renderer = WESTON_RENDERER_GL,
 		.buffer_type = CLIENT_BUFFER_TYPE_DMABUF,
 	},
+#if BUILD_COLOR_LCMS
 	{
 		.meta.name = "GL - Plane color pipeline",
 		.renderer = WESTON_RENDERER_GL,
@@ -48,11 +49,13 @@ static const struct setup_args my_setup_args[] = {
 		.required_capabilities = WESTON_CAP_PLANE_COLOR_PIPELINE,
 		.drm_force_plane_color_pipeline = true,
 	},
+#endif
 	{
 		.meta.name = "Vulkan - Legacy properties",
 		.renderer = WESTON_RENDERER_VULKAN,
 		.buffer_type = CLIENT_BUFFER_TYPE_DMABUF,
 	},
+#if BUILD_COLOR_LCMS
 	{
 		.meta.name = "Vulkan - Plane color pipeline",
 		.renderer = WESTON_RENDERER_VULKAN,
@@ -60,6 +63,7 @@ static const struct setup_args my_setup_args[] = {
 		.required_capabilities = WESTON_CAP_PLANE_COLOR_PIPELINE,
 		.drm_force_plane_color_pipeline = true,
 	},
+#endif
 };
 
 static enum test_result_code
