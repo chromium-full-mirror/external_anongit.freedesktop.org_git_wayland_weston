@@ -62,6 +62,7 @@ static const struct setup_args my_setup_args[] = {
 		.output_straight_alpha = false,
 		.meta.name = "GL"
 	},
+#if BUILD_COLOR_LCMS
 	{
 		.renderer = WESTON_RENDERER_GL,
 		.color_management = true,
@@ -76,6 +77,7 @@ static const struct setup_args my_setup_args[] = {
 		.output_straight_alpha = false,
 		.meta.name = "GL sRGB EOTF, in-shader blending"
 	},
+#endif
 	{
 		.renderer = WESTON_RENDERER_VULKAN,
 		.color_management = false,
@@ -115,12 +117,6 @@ fixture_setup(struct weston_test_harness *harness, const struct setup_args *arg)
 	 */
 	if (arg->output_straight_alpha)
 		setup.test_quirks.required_capabilities = WESTON_CAP_SHADER_BLENDING;
-
-	if (arg->color_management) {
-#if !BUILD_COLOR_LCMS
-		return RESULT_SKIP;
-#endif
-	}
 
 	if (arg->color_management || arg->output_straight_alpha) {
 		weston_ini_setup(&setup,
