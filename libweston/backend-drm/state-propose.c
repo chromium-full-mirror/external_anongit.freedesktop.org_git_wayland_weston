@@ -787,6 +787,17 @@ drm_output_find_plane_for_paint_node(struct drm_output_state *state,
 
 		try_pnode_on_cursor_plane(output, pnode);
 
+		if (current_lowest_zpos != DRM_PLANE_ZPOS_INVALID_PLANE &&
+		    cursor_plane->zpos_min >= current_lowest_zpos) {
+			drm_debug(b, "\t\t\t\t[plane] not trying cursor plane %d: "
+				     "plane's minimum zpos (%"PRIu64") above "
+				     "current lowest zpos (%"PRIu64")\n",
+				     cursor_plane->plane_id, cursor_plane->zpos_min,
+				     current_lowest_zpos);
+			pnode->vopf_mask |= VOPF_PLANES_REJECTED;
+			return NULL;
+		}
+
 		if (pnode->vopf_mask == VOPF_NONE &&
 		    pnode_can_use_plane(state, cursor_handle, pnode)) {
 			if (current_lowest_zpos == DRM_PLANE_ZPOS_INVALID_PLANE)
