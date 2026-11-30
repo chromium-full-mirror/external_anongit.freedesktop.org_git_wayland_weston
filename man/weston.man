@@ -11,7 +11,7 @@ is a Wayland compositor designed for correctness, reliability, predictability,
 and performance.
 A Wayland compositor is a display server, a window manager, and a compositor all in
 one. Weston has several backends as loadable modules: it can run on Linux KMS
-(kernel modesetting via DRM), as an X client, or inside another Wayland compositor
+(kernel modesetting via DRM), or inside another Wayland compositor
 instance.
 
 Out of the box, Weston provides a very basic desktop, or a full-featured
@@ -43,7 +43,7 @@ The Wayland backend runs on another Wayland server, a different Weston
 instance, for example. Weston shows up as a single desktop window on
 the parent server.
 .TP
-.I x11
+.I x11 (deprecated, to be removed)
 The X11 backend runs on an X server. Each Weston output becomes an
 X window. This is a cheap way to test multi-monitor support of a
 Wayland shell, desktop, or applications.

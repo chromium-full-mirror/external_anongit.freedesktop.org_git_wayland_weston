@@ -710,7 +710,7 @@ usage(int error_code)
 			"\t\t\t\twayland\n"
 #endif
 #if defined(BUILD_X11_COMPOSITOR)
-			"\t\t\t\tx11\n"
+			"\t\t\t\tx11 (deprecated)\n"
 #endif
 		"  --backends\t\tLoad the comma-separated list of backends\n"
 		"  --renderer=NAME\tRenderer to use, one of\n"
@@ -834,7 +834,7 @@ usage(int error_code)
 
 #if defined(BUILD_X11_COMPOSITOR)
 	fprintf(out,
-		"Options for x11:\n\n"
+		"DEPRECATED: Options for x11:\n\n"
 		"  --width=WIDTH\t\tWidth of X window\n"
 		"  --height=HEIGHT\tHeight of X window\n"
 		"  --scale=SCALE\t\tScale factor of output\n"

@@ -1,7 +1,9 @@
 
-if not get_option('backend-x11')
+if not get_option('deprecated-backend-x11')
 	subdir_done()
 endif
+
+warning('x11-backend is deprecated and will be removed for Weston 18.')
 
 config_h.set('BUILD_X11_COMPOSITOR', '1')
 

@@ -39,10 +39,10 @@ option(
 	description: 'Weston backend: Wayland (nested)'
 )
 option(
-	'backend-x11',
+	'deprecated-backend-x11',
 	type: 'boolean',
-	value: true,
-	description: 'Weston backend: X11 (nested)'
+	value: false,
+	description: 'Deprecated Weston backend: X11 (nested)'
 )
 option(
 	'backend-default',

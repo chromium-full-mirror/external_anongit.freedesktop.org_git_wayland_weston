@@ -458,6 +458,7 @@ aarch64-debian-container_prep:
     BUILD_COVERAGE: y
     MESON_TEST_SETUP: 'test_skip_is_failure'
     MESON_OPTIONS: >
+      -Ddeprecated-backend-x11=true
       -Doptimization=0
       -Db_coverage=true
       --force-fallback-for=perfetto
@@ -471,6 +472,7 @@ aarch64-debian-container_prep:
   variables:
     MESON_TEST_SETUP: 'test_skip_is_failure'
     MESON_OPTIONS: >
+      -Ddeprecated-backend-x11=true
       -Doptimization=0
       -Dwerror=true
 
@@ -560,6 +562,7 @@ docs-build:
   variables:
     MESON_OPTIONS: >
       -Dsimple-clients=damage,im,shm,touch,dmabuf-v4l
+      -Ddeprecated-backend-x11=true
       -Drenderer-gl=false
       -Drenderer-vulkan=false
       -Dwerror=true
@@ -569,6 +572,7 @@ docs-build:
   variables:
     MESON_OPTIONS: >
       -Dsimple-clients=damage,im,shm,touch,dmabuf-v4l
+      -Ddeprecated-backend-x11=true
       -Drenderer-gl=false
       -Dwerror=true
 
@@ -577,6 +581,7 @@ docs-build:
   variables:
     MESON_OPTIONS: >
       -Dsimple-clients=damage,im,shm,touch,dmabuf-v4l
+      -Ddeprecated-backend-x11=true
       -Drenderer-vulkan=false
       -Dwerror=true
 
