@@ -2668,8 +2668,6 @@ vulkan_renderer_read_gpu_timeline(struct vulkan_renderer *vr,
 	result = vkGetQueryPoolResults(vr->dev, fr->timestamp_query_pool, 0, 2,
 				       sizeof(timestamps), timestamps, sizeof(timestamps[0]),
 				       VK_QUERY_RESULT_64_BIT);
-	timestamps[0] &= vr->timestamp_mask;
-	timestamps[1] &= vr->timestamp_mask;
 
 	if (result == VK_SUCCESS && fr->timestamp_sync_fd >= 0) {
 		struct timespec end;
