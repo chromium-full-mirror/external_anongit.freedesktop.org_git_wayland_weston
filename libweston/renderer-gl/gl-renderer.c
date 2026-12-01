@@ -359,6 +359,7 @@ static const struct gl_extension_table extension_table[] = {
 	EXT("GL_OES_texture_half_float", EXTENSION_OES_TEXTURE_HALF_FLOAT),
 	EXT("GL_QCOM_render_sRGB_R8_RG8", EXTENSION_QCOM_RENDER_SRGB_R8_RG8),
 	EXT("GL_EXT_EGL_image_storage_compression", EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION),
+	EXT("GL_EXT_texture_storage_compression", EXTENSION_EXT_TEXTURE_STORAGE_COMPRESSION),
 	{ NULL, 0, 0 }
 };
 
@@ -2917,7 +2918,7 @@ update_wireframe_tex(struct gl_renderer *gr,
 
 	glActiveTexture(GL_TEXTURE0 + TEX_UNIT_WIREFRAME);
 	gl_texture_2d_init(gr, (int) log2(new_size) + 1, GL_R8, new_size, 1,
-			   &gr->wireframe_tex);
+			   &gr->wireframe_tex, NULL);
 	gl_texture_parameters_init(gr, &params, GL_TEXTURE_2D, filters, NULL,
 				   NULL, true);
 	gr->wireframe_size = new_size;
@@ -2965,7 +2966,8 @@ update_borders_tex(struct gl_renderer *gr,
 
 			gl_texture_2d_init(gr, 1, GL_RGBA8, pending->tex_width,
 					   pending->height,
-					   &go->borders_tex[i]);
+					   &go->borders_tex[i],
+					   NULL);
 			gl_texture_parameters_init(gr, &go->borders_param[i],
 						   GL_TEXTURE_2D, NULL, NULL,
 						   swizzles, false);
@@ -3689,12 +3691,21 @@ gl_renderer_attach_shm(struct weston_surface *es, struct weston_buffer *buffer)
 	gs->buffer = gb;
 	gs->surface = es;
 
+	const GLint compressed_attribs[3] = {
+		GL_SURFACE_COMPRESSION_EXT,
+		gr->texture_compression_rate,
+		GL_NONE,
+	};
+	const GLint *attribs = gl_features_has(gr, FEATURE_TEXTURE_COMPRESSION) ?
+			       compressed_attribs : NULL;
 	for (i = 0; i < num_planes; i++) {
 		hsub = pixel_format_hsub(buffer->pixel_format, i);
 		vsub = pixel_format_vsub(buffer->pixel_format, i);
 		gl_texture_2d_init(gr, 1, texture_format[i].internal,
 				   buffer->width / hsub, buffer->height / vsub,
-				   &gb->textures[i]);
+				   &gb->textures[i],
+				   attribs);
+
 		gl_texture_parameters_init(gr, &gb->parameters[i],
 					   GL_TEXTURE_2D, NULL, NULL,
 					   texture_format[i].swizzles.array,
@@ -5300,6 +5311,8 @@ gl_renderer_display_create(struct weston_compositor *ec,
 	if (gl_renderer_setup(ec) < 0)
 		goto fail_terminate;
 
+	gr->texture_compression_rate = GL_SURFACE_COMPRESSION_FIXED_RATE_NONE_EXT;
+
 	if (gr->allocator)
 		gr->base.dmabuf_alloc = gl_renderer_dmabuf_alloc;
 
@@ -5667,6 +5680,17 @@ gl_renderer_setup(struct weston_compositor *ec)
 		gr->features |= FEATURE_TEXTURE_IMMUTABILITY;
 	}
 
+	/* Texture compression feature. */
+	if (gl_extensions_has(gr, EXTENSION_EXT_EGL_IMAGE_STORAGE) &&
+	    gl_extensions_has(gr, EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION) &&
+	    gl_extensions_has(gr, EXTENSION_EXT_TEXTURE_STORAGE_COMPRESSION)) {
+		gr->features |= FEATURE_TEXTURE_COMPRESSION;
+		GET_PROC_ADDRESS(gr->tex_storage_attribs_2d,
+				 "glTexStorageAttribs2DEXT");
+		GET_PROC_ADDRESS(gr->tex_storage_attribs_3d,
+				 "glTexStorageAttribs3DEXT");
+	}
+
 	/* Texture RG feature. */
 	if (gr->gl_version >= gl_version(3, 0) ||
 	    gl_extensions_has(gr, EXTENSION_EXT_TEXTURE_RG))
@@ -5733,6 +5757,8 @@ gl_renderer_setup(struct weston_compositor *ec)
 				  gl_extensions_has(gr, EXTENSION_OES_REQUIRED_INTERNALFORMAT)));
 	weston_log_continue(STAMP_SPACE "In-shader blending: %s\n",
 			    yesno(gl_features_has(gr, FEATURE_SHADER_BLENDING)));
+	weston_log_continue(STAMP_SPACE "fixed-rate texture compression: %s\n",
+			    yesno(gl_features_has(gr, FEATURE_TEXTURE_COMPRESSION)));
 
 	return 0;
 }

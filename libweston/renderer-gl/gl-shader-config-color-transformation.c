@@ -226,7 +226,7 @@ gl_color_curve_lut_3x1d_init(struct gl_renderer *gr,
 	 * Four rows, see fragment.glsl sample_lut_1d(). The fourth row is
 	 * unused.
 	 */
-	gl_texture_2d_init(gr, 1, GL_R32F, lut_len, nr_rows, &tex);
+	gl_texture_2d_init(gr, 1, GL_R32F, lut_len, nr_rows, &tex, NULL);
 
 	/**
 	 * lut is a linearized 3x1D LUT, it must occupy the first 3 rows of the

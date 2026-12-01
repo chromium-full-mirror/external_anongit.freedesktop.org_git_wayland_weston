@@ -846,7 +846,8 @@ texture_init(struct gl_renderer *gr,
 	     int width,
 	     int height,
 	     int depth,
-	     GLuint *tex_out)
+	     GLuint *tex_out,
+	     const GLint *attribs)
 {
 	bool bgra_fallback;
 	GLuint tex;
@@ -898,12 +899,25 @@ texture_init(struct gl_renderer *gr,
 			}
 		}
 
-		if (target == GL_TEXTURE_2D)
-			gr->tex_storage_2d(GL_TEXTURE_2D, levels, format, width,
-					   height);
-		else
-			gr->tex_storage_3d(GL_TEXTURE_3D, levels, format, width,
-					   height, depth);
+		if (target == GL_TEXTURE_2D) {
+			if (attribs) {
+				gr->tex_storage_attribs_2d(GL_TEXTURE_2D, levels,
+							   format, width, height,
+							   attribs);
+			} else {
+				gr->tex_storage_2d(GL_TEXTURE_2D, levels, format,
+						   width, height);
+			}
+		} else {
+			if (attribs) {
+				gr->tex_storage_attribs_3d(GL_TEXTURE_3D, levels,
+							   format, width, height,
+							   depth, attribs);
+			} else {
+				gr->tex_storage_3d(GL_TEXTURE_3D, levels, format,
+						   width, height, depth);
+			}
+		}
 	} else {
 		GLenum external_format, type;
 		int i;
@@ -1095,7 +1109,8 @@ gl_texture_2d_init(struct gl_renderer *gr,
 		   GLenum format,
 		   int width,
 		   int height,
-		   GLuint *tex_out)
+		   GLuint *tex_out,
+		   const GLint *attribs)
 {
 	if (!gl_texture_is_format_supported(gr, format)) {
 		weston_log("Error: texture format not supported.\n");
@@ -1103,7 +1118,7 @@ gl_texture_2d_init(struct gl_renderer *gr,
 	}
 
 	texture_init(gr, GL_TEXTURE_2D, levels, format, width, height, 1,
-		     tex_out);
+		     tex_out, attribs);
 
 	return true;
 }
@@ -1134,7 +1149,7 @@ gl_texture_3d_init(struct gl_renderer *gr,
 	}
 
 	texture_init(gr, GL_TEXTURE_3D, levels, format, width, height, depth,
-		     tex_out);
+		     tex_out, NULL);
 
 	return true;
 }
@@ -1641,7 +1656,7 @@ gl_fbo_texture_init(struct gl_renderer *gr,
 	    !gl_features_has(gr, FEATURE_SIZED_BGRA8_RENDERBUFFER))
 		format = GL_BGRA_EXT;
 
-	texture_init(gr, GL_TEXTURE_2D, 1, format, width, height, 1, &tex);
+	texture_init(gr, GL_TEXTURE_2D, 1, format, width, height, 1, &tex, NULL);
 	glGenFramebuffers(1, &fb);
 	glBindFramebuffer(GL_FRAMEBUFFER, fb);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,

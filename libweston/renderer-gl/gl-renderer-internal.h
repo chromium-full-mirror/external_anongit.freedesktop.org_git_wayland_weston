@@ -158,6 +158,7 @@ enum gl_extension_flag {
 	EXTENSION_OES_TEXTURE_HALF_FLOAT          = 1ull << 31,
 	EXTENSION_QCOM_RENDER_SRGB_R8_RG8         = 1ull << 32,
 	EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION = 1ull << 33,
+	EXTENSION_EXT_TEXTURE_STORAGE_COMPRESSION = 1ull << 34,
 };
 
 enum gl_feature_flag {
@@ -211,6 +212,9 @@ enum gl_feature_flag {
 	/* GL renderer can do blending explicitly in the fragment shader,
 	 * using framebuffer fetch and store curves. */
 	FEATURE_SHADER_BLENDING = 1ull << 10,
+
+	/* GL renderer can use lossy texture compression */
+	FEATURE_TEXTURE_COMPRESSION = 1ull << 11,
 };
 
 /* Keep the following in sync with vertex.glsl. */
@@ -529,6 +533,11 @@ struct gl_renderer {
 	PFNGLTEXSTORAGE2DEXTPROC tex_storage_2d;
 	PFNGLTEXSTORAGE3DEXTPROC tex_storage_3d;
 
+	/* GL_EXT_texture_storage_compression */
+	PFNGLTEXSTORAGEATTRIBS2DEXTPROC tex_storage_attribs_2d;
+	PFNGLTEXSTORAGEATTRIBS3DEXTPROC tex_storage_attribs_3d;
+	GLint texture_compression_rate;
+
 	/* GL_EXT_shader_framebuffer_fetch_non_coherent */
 	PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC framebuffer_fetch_barrier;
 
@@ -634,7 +643,8 @@ gl_texture_2d_init(struct gl_renderer *gr,
 		   GLenum format,
 		   int width,
 		   int height,
-		   GLuint *tex_out);
+		   GLuint *tex_out,
+		   const GLint *attribs);
 
 void
 gl_texture_2d_store(struct gl_renderer *gr,
