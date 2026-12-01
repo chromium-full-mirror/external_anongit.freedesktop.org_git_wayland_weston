@@ -3646,7 +3646,7 @@ create_image_multiplanar(struct vulkan_renderer *vr,
 	result = vr->bind_image_memory2(vr->dev, num_planes, bind_info);
 	check_vk_success(result, "vkBindImageMemory2");
 
-	char staging_name[128];
+	char staging_name[140];
 	snprintf(staging_name, sizeof(staging_name), "%s staging", debug_name);
 
 	VkDeviceSize image_size = total_size;
