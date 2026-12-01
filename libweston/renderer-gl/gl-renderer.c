@@ -358,6 +358,7 @@ static const struct gl_extension_table extension_table[] = {
 	EXT("GL_OES_texture_float_linear", EXTENSION_OES_TEXTURE_FLOAT_LINEAR),
 	EXT("GL_OES_texture_half_float", EXTENSION_OES_TEXTURE_HALF_FLOAT),
 	EXT("GL_QCOM_render_sRGB_R8_RG8", EXTENSION_QCOM_RENDER_SRGB_R8_RG8),
+	EXT("GL_EXT_EGL_image_storage_compression", EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION),
 	{ NULL, 0, 0 }
 };
 
@@ -1738,8 +1739,17 @@ recreate_and_specify_textures(struct gl_buffer_state *gb,
 	for (int i = 0; i < gb->num_images; ++i) {
 		glBindTexture(gb->parameters[i].target, gb->textures[i]);
 		if (gl_extensions_has(gr, EXTENSION_EXT_EGL_IMAGE_STORAGE)) {
+			EGLint attribs[3] = { GL_NONE, GL_NONE, GL_NONE };
+
+			/* Without this, we can't import buffers from clients
+			 * using fixed-rate compression; it doesn't change the
+			 * content handling, but just allows compression. */
+			if (gl_extensions_has(gr, EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION)) {
+				attribs[0] = GL_SURFACE_COMPRESSION_EXT;
+				attribs[1] = GL_SURFACE_COMPRESSION_FIXED_RATE_DEFAULT_EXT;
+			}
 			gr->image_target_tex_storage(gb->parameters[i].target,
-				images[i], NULL);
+				images[i], attribs);
 		} else {
 			gr->image_target_texture_2d(gb->parameters[i].target,
 				images[i]);

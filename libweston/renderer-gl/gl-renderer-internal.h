@@ -157,6 +157,7 @@ enum gl_extension_flag {
 	EXTENSION_OES_TEXTURE_FLOAT_LINEAR        = 1ull << 30,
 	EXTENSION_OES_TEXTURE_HALF_FLOAT          = 1ull << 31,
 	EXTENSION_QCOM_RENDER_SRGB_R8_RG8         = 1ull << 32,
+	EXTENSION_EXT_EGL_IMAGE_STORAGE_COMPRESSION = 1ull << 33,
 };
 
 enum gl_feature_flag {
