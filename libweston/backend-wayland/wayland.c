@@ -739,21 +739,6 @@ wayland_output_resize_surface(struct wayland_output *output)
 	wayland_output_destroy_shm_buffers(output);
 }
 
-static void
-wayland_output_set_windowed(struct wayland_output *output)
-{
-	wayland_output_resize_surface(output);
-	libdecor_frame_unset_fullscreen(output->parent.frame);
-}
-
-static void
-wayland_output_set_fullscreen(struct wayland_output *output,
-			      uint32_t framerate, struct wl_output *target)
-{
-	wayland_output_resize_surface(output);
-	libdecor_frame_set_fullscreen(output->parent.frame, target);
-}
-
 static int
 wayland_output_switch_mode_finish(struct wayland_output *output)
 {
@@ -1057,9 +1042,9 @@ wayland_output_enable(struct weston_output *base)
 	output->base.switch_mode = wayland_output_switch_mode;
 
 	if (b->fullscreen) {
-		wayland_output_set_fullscreen(output, 0, NULL);
+		libdecor_frame_set_fullscreen(output->parent.frame, NULL);
 	} else {
-		wayland_output_set_windowed(output);
+		libdecor_frame_unset_fullscreen(output->parent.frame);
 	}
 
 	return 0;
@@ -2361,10 +2346,12 @@ fullscreen_binding(struct weston_keyboard *keyboard,
 	if (!input || !input->output)
 		return;
 
-	if (!input->output->parent.fullscreen)
-		wayland_output_set_fullscreen(input->output, 0, NULL);
-	else
-		wayland_output_set_windowed(input->output);
+	if (!input->output->parent.fullscreen) {
+		libdecor_frame_set_fullscreen(input->output->parent.frame,
+					      input->output->parent.output);
+	} else {
+		libdecor_frame_unset_fullscreen(input->output->parent.frame);
+	}
 
 	weston_output_schedule_repaint(&input->output->base);
 }
