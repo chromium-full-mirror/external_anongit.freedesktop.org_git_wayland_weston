@@ -1334,6 +1334,10 @@ wayland_output_setup_fullscreen(struct wayland_output *output,
 
 	width = output->parent.configure_width;
 	height = output->parent.configure_height;
+	if (width <= 0 || height <= 0) {
+		width = WINDOW_MIN_WIDTH;
+		height = WINDOW_MIN_HEIGHT;
+	}
 
 	if (wayland_output_set_size(&output->base, width, height) < 0)
 		goto err_set_size;
