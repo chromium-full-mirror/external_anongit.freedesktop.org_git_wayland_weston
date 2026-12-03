@@ -957,8 +957,7 @@ wayland_output_from_surface(struct wl_surface *surface)
 }
 
 static int
-wayland_backend_create_output_surface(struct wayland_output *output,
-				      bool fullscreen)
+wayland_backend_create_output_surface(struct wayland_output *output)
 {
 	struct wayland_backend *b = output->backend;
 
@@ -992,10 +991,6 @@ wayland_backend_create_output_surface(struct wayland_output *output,
 
 	libdecor_frame_set_title(output->parent.frame, output->title);
 
-	if (fullscreen)
-		libdecor_frame_set_fullscreen(output->parent.frame,
-					      output->parent.output);
-
 	libdecor_frame_map(output->parent.frame);
 
 	return 0;
@@ -1023,7 +1018,7 @@ wayland_output_enable(struct weston_output *base)
 		   (int)output->base.pos.c.y);
 
 	if (!output->parent.surface)
-		ret = wayland_backend_create_output_surface(output, false);
+		ret = wayland_backend_create_output_surface(output);
 
 	if (ret < 0)
 		return -1;
@@ -1346,8 +1341,11 @@ wayland_output_setup_fullscreen(struct wayland_output *output,
 	output->base.current_scale = 1;
 	output->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
-	if (wayland_backend_create_output_surface(output, true) < 0)
+	if (wayland_backend_create_output_surface(output) < 0)
 		return -1;
+
+	libdecor_frame_set_fullscreen(output->parent.frame,
+				      output->parent.output);
 
 	width = output->parent.configure_width;
 	height = output->parent.configure_height;
