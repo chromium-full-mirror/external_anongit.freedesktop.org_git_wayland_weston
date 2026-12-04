@@ -123,6 +123,7 @@ tests = [
 		],
 		'dep_objs': [ dep_libdrm_headers ],
 	},
+	{	'name': 'output-clamp', },
 	{
 		'name': 'output-damage',
 		'suite': 'gles2',

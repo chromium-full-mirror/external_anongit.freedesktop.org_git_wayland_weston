@@ -758,7 +758,8 @@ weston_output_contains_coord(struct weston_output *output,
 			     struct weston_coord_global pos)
 {
 	return pixman_region32_contains_point(&output->region,
-					      pos.c.x, pos.c.y, NULL);
+					      floor(pos.c.x), floor(pos.c.y),
+					      NULL);
 }
 
 static void
@@ -1336,9 +1337,9 @@ weston_coord_global_clamp_for_output(struct weston_coord_global pos,
                                      const struct weston_output *output)
 {
 	struct weston_coord_global clamped_pos = pos;
-	double quantum = 1.0 / 1024.0;
-	int x = pos.c.x;
-	int y = pos.c.y;
+	double quantum = wl_fixed_to_double(1);
+	double x = pos.c.x;
+	double y = pos.c.y;
 
 	if (x < output->pos.c.x)
 		clamped_pos.c.x = output->pos.c.x;
