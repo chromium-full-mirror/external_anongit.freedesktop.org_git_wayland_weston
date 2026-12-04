@@ -2636,7 +2636,6 @@ weston_view_set_position_with_offset(struct weston_view *view,
 	assert(!view->geometry.parent);
 
 	/* We need up to date transform matrices */
-	weston_view_set_position(view, pos);
 	weston_view_update_transform(view);
 
 	origin_s = weston_coord_surface(0, 0, view->surface);
@@ -2644,8 +2643,7 @@ weston_view_set_position_with_offset(struct weston_view *view,
 
 	global_offset = weston_coord_surface_to_global(view, offset);
 	global_offset = weston_coord_global_sub(global_offset, origin_g);
-	newpos = weston_coord_global_add(weston_view_get_pos_offset_global(view),
-				      global_offset);
+	newpos = weston_coord_global_add(pos, global_offset);
 	weston_view_set_position(view, newpos);
 }
 
