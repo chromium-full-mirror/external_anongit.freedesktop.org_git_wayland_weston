@@ -2635,9 +2635,6 @@ weston_view_set_position_with_offset(struct weston_view *view,
 	assert(view->surface->committed != subsurface_committed);
 	assert(!view->geometry.parent);
 
-	/* We need up to date transform matrices */
-	weston_view_update_transform(view);
-
 	origin_s = weston_coord_surface(0, 0, view->surface);
 	origin_g = weston_coord_surface_to_global(view, origin_s);
 
