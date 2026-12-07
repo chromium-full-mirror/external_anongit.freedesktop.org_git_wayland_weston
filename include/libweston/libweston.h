@@ -1721,6 +1721,7 @@ struct weston_compositor {
 
 		/** fires with frame_counter_interval rate */
 		struct wl_event_source *frame_counter_timer;
+		uint32_t tick;
 	} perf_surface_stats;
 
 	/* if set use this placeholder-color to use instead of the default
@@ -2133,6 +2134,7 @@ struct weston_trace_surface {
 	uint64_t buffer_count;
 	uint32_t queue_depth;
 	char *label;
+	uint32_t last_stats_tick;
 };
 
 struct weston_surface {

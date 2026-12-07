@@ -1294,6 +1294,7 @@ weston_surface_create(struct weston_compositor *compositor,
 
 	/* This must be set up before setting the label */
 	WESTON_TRACE_SURFACE_INIT(surface, client);
+	surface->trace.last_stats_tick = compositor->perf_surface_stats.tick;
 
 	/* Set default label */
 	weston_surface_set_label(surface, NULL);
@@ -4797,17 +4798,26 @@ surface_frame_rate_stats(void *data)
 	struct weston_compositor *compositor = surf->compositor;
 	uint32_t frame_counter_interval =
 		compositor->perf_surface_stats.frame_counter_interval;
+	uint32_t ticks = compositor->perf_surface_stats.tick -
+		surf->trace.last_stats_tick;
+	float duration;
+
+	/* This happens if we have multiple views for this surface. */
+	if (ticks == 0)
+		return;
+
+	duration = frame_counter_interval * ticks;
 
 	if (surf->resource) {
 		surf->frame_commit_fps_counter =
-			(float) (surf->frame_commit_counter / frame_counter_interval);
+			surf->frame_commit_counter / duration;
 
 		WESTON_TRACE_SET_COUNTER(surf->trace.damage_track,
 					 "commits",
 					 surf->frame_commit_fps_counter);
 
 		surf->painted_frame_fps_counter =
-			(float) (surf->painted_frame_counter / frame_counter_interval);
+			surf->painted_frame_counter / duration;
 
 		WESTON_TRACE_SET_COUNTER(surf->trace.damage_track,
 					 "paints",
@@ -4817,6 +4827,7 @@ surface_frame_rate_stats(void *data)
 
 	surf->frame_commit_counter = 0;
 	surf->painted_frame_counter = 0;
+	surf->trace.last_stats_tick = compositor->perf_surface_stats.tick;
 }
 
 static void
@@ -4857,6 +4868,7 @@ surface_statistics_timer_handler(void *data)
 	struct wl_event_source *frm_cnt_timer =
 		comp->perf_surface_stats.frame_counter_timer;
 
+	comp->perf_surface_stats.tick++;
 	for_each_view_in_each_layer(comp, surface_frame_rate_stats);
 
 	wl_event_source_timer_update(frm_cnt_timer, 1000 * frm_cnt_int);
