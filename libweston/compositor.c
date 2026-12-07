@@ -4830,36 +4830,6 @@ surface_frame_rate_stats(void *data)
 	surf->trace.last_stats_tick = compositor->perf_surface_stats.tick;
 }
 
-static void
-for_each_view_in_each_layer(struct weston_compositor *compositor,
-			    void (*callback)(void *data))
-{
-	struct weston_layer *layer;
-	struct weston_view *view;
-
-	wl_list_for_each(layer, &compositor->layer_list, link)
-		wl_list_for_each(view, &layer->view_list.link, layer_link.link) {
-			struct weston_subsurface *sub;
-			struct weston_view *ev;
-
-			/* the main, parent-surface */
-			callback(view->surface);
-
-			if (wl_list_empty(&view->surface->subsurface_list))
-				continue;
-
-			wl_list_for_each(sub, &view->surface->subsurface_list,
-					 parent_link)
-				wl_list_for_each(ev, &sub->surface->views,
-						 surface_link) {
-					if (ev->parent_view != view)
-						continue;
-
-					callback(ev->surface);
-				}
-		}
-}
-
 static int
 surface_statistics_timer_handler(void *data)
 {
@@ -4867,9 +4837,16 @@ surface_statistics_timer_handler(void *data)
 	unsigned frm_cnt_int = comp->perf_surface_stats.frame_counter_interval;
 	struct wl_event_source *frm_cnt_timer =
 		comp->perf_surface_stats.frame_counter_timer;
+	struct weston_view *view;
 
 	comp->perf_surface_stats.tick++;
-	for_each_view_in_each_layer(comp, surface_frame_rate_stats);
+
+	/* Accumulate frame rate stats for any surface in the compositor view
+	 * list. If the view list needs a rebuild, we might miss some this
+	 * repaint, but we'll just catch them next time.
+	 */
+	wl_list_for_each(view, &comp->view_list, link)
+		surface_frame_rate_stats(view->surface);
 
 	wl_event_source_timer_update(frm_cnt_timer, 1000 * frm_cnt_int);
 
