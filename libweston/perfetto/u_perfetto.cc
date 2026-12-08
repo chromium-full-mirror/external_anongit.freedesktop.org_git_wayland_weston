@@ -284,6 +284,18 @@ util_perfetto_finish_annotation_collection(void)
 			perfetto::Track::Global(collect_overhead_track_uuid));
 }
 
+static perfetto::TraceTimestamp
+trace_timestamp(struct weston_debug_annotations *annots)
+{
+	if (annots->when_set) {
+		uint64_t ns = timespec_to_nsec(&annots->when);
+
+		return perfetto::TraceTimestamp{clockid_to_perfetto_clock(CLOCK_MONOTONIC), ns};
+	}
+
+	return perfetto::internal::TrackEventInternal::GetTraceTime();
+}
+
 void
 util_perfetto_trace_commit_debug_annots(const char *name,
 					struct weston_debug_annotations *annots)
@@ -295,22 +307,13 @@ util_perfetto_trace_commit_debug_annots(const char *name,
 				  perfetto::StaticString{name},
 				  perfetto::Track::Global(flush_overhead_track_uuid));
 
-	perfetto::TraceTimestamp when;
-	if (annots->when_set) {
-		uint64_t ns = timespec_to_nsec(&annots->when);
-
-		when = perfetto::TraceTimestamp{clockid_to_perfetto_clock(CLOCK_MONOTONIC), ns};
-	} else {
-		when = perfetto::internal::TrackEventInternal::GetTraceTime();
-	}
-
 	/* Instant names must always be static strings and never something
 	 * generated, so we can use StaticString{name} here.
 	 */
 	TRACE_EVENT_INSTANT(UTIL_PERFETTO_CATEGORY_DEFAULT_STR,
 			    perfetto::StaticString{name},
 			    annots->track_id ? perfetto::Track::Global(annots->track_id) : perfetto::ThreadTrack::Current(),
-			    when,
+			    trace_timestamp(annots),
 			    [&](perfetto::EventContext ctx) {
 				util_perfetto_flush_debug_annotation(&ctx, annots);
 			    });
