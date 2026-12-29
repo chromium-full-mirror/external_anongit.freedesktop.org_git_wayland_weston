@@ -113,6 +113,13 @@ prog_args_fini(struct prog_args *p)
 	prog_args_init(p);
 }
 
+static bool
+is_gles2_forced(void)
+{
+	char *version_str = getenv("MESA_GLES_VERSION_OVERRIDE");
+	return version_str && strcmp(version_str, "2.0") == 0;
+}
+
 #ifdef BUILD_DRM_COMPOSITOR
 static char *
 get_lock_path(void)
@@ -133,13 +140,6 @@ get_lock_path(void)
 		return NULL;
 
 	return lock_path;
-}
-
-static bool
-is_gles2_forced(void)
-{
-	char *version_str = getenv("MESA_GLES_VERSION_OVERRIDE");
-	return version_str && strcmp(version_str, "2.0") == 0;
 }
 
 /*
